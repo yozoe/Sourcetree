@@ -1,4 +1,5 @@
 import Cocoa
+import ColorSync
 import FlutterMacOS
 import QuickLookUI
 
@@ -600,6 +601,45 @@ func gitDesktopConstrainedWindowContentSize(
   )
 }
 
+/// Identifies independently remembered windows and the single merged group.
+/// 中文：区分独立窗口、仓库和当前唯一的合并标签组。
+enum GitDesktopWindowMemoryKey {
+  case library, emptyWorkspace, mergedWorkspace, tabOverview
+  case repository(String)
+
+  var key: String {
+    switch self {
+    case .library: "library"
+    case .emptyWorkspace: "empty"
+    case .mergedWorkspace: "merged"
+    case .tabOverview: "overview"
+    case let .repository(path): "repository:" + path
+    }
+  }
+}
+
+/// Remaps a saved window to its display's current visible bounds.
+/// 中文：把保存的窗口映射到当前显示器可见区域。
+struct GitDesktopSavedWindowFrame {
+  let frame: NSRect
+  let visibleFrame: NSRect
+  let displayID: UInt32
+  let displayUUID: String?
+
+  init(frame: NSRect, visibleFrame: NSRect, displayID: UInt32, displayUUID: String? = nil) {
+    self.frame = frame
+    self.visibleFrame = visibleFrame
+    self.displayID = displayID
+    self.displayUUID = displayUUID
+  }
+
+  /// Maps the old relative position into the target display and clamps the frame.
+  /// 中文：将旧的相对位置映射到目标显示器，并限制窗口范围。
+  func restoredFrame(on target: NSRect) -> NSRect {
+    gitDesktopWindowFrame(moving: frame, from: visibleFrame, to: target)
+  }
+}
+
 /// 中文：分别持久化仓库浏览器与工作区窗口的内容区尺寸。
 ///
 /// English: Persists content sizes independently for the repository library
@@ -658,6 +698,65 @@ final class GitDesktopWindowSizeStore {
     )
   }
 
+  /// Stores geometry and the source display together for later remapping.
+  /// 中文：同时保存窗口几何和显示器信息，以便恢复时重新映射。
+  func saveFrame(_ saved: GitDesktopSavedWindowFrame, for placement: GitDesktopWindowMemoryKey) {
+    guard Self.validFrame(saved.frame), Self.validFrame(saved.visibleFrame) else { return }
+    var value: [String: Any] = [
+      "frame": NSStringFromRect(saved.frame),
+      "visibleFrame": NSStringFromRect(saved.visibleFrame),
+      "displayID": NSNumber(value: saved.displayID)
+    ]
+    value["displayUUID"] = saved.displayUUID
+    defaults.set(value, forKey: "gitDesktopWindowPlacement." + placement.key)
+  }
+
+  /// Returns validated geometry, ignoring missing or invalid preferences.
+  /// 中文：返回校验过的窗口几何，忽略缺失或损坏的偏好。
+  func savedFrame(for placement: GitDesktopWindowMemoryKey) -> GitDesktopSavedWindowFrame? {
+    guard let value = defaults.dictionary(forKey: "gitDesktopWindowPlacement." + placement.key),
+          let frameValue = value["frame"] as? String,
+          let visibleValue = value["visibleFrame"] as? String,
+          let displayID = value["displayID"] as? NSNumber else { return nil }
+    let frame = NSRectFromString(frameValue)
+    let visibleFrame = NSRectFromString(visibleValue)
+    guard Self.validFrame(frame), Self.validFrame(visibleFrame) else { return nil }
+    return GitDesktopSavedWindowFrame(
+      frame: frame, visibleFrame: visibleFrame, displayID: displayID.uint32Value,
+      displayUUID: value["displayUUID"] as? String
+    )
+  }
+
+  /// Reads the repository's pane and dialog dimensions from app preferences.
+  /// 中文：读取该仓库的面板和弹窗布局偏好。
+  func workspaceLayout(for path: String) -> [String: Double] {
+    let stored = defaults.dictionary(forKey: "gitDesktopWorkspaceLayout." + path) ?? [:]
+    return Self.validLayout(stored)
+  }
+
+  /// Merges one gesture update without replacing unrelated dimensions.
+  /// 中文：合并一次拖动更新，保留其他布局项。
+  func saveWorkspaceLayout(_ changes: [String: Any], for path: String) {
+    let validated = Self.validLayout(changes)
+    guard !validated.isEmpty else { return }
+    var values = workspaceLayout(for: path)
+    values.merge(validated) { _, new in new }
+    defaults.set(values, forKey: "gitDesktopWorkspaceLayout." + path)
+  }
+
+  private static func validLayout(_ entries: [String: Any]) -> [String: Double] {
+    entries.compactMapValues {
+      guard let number = $0 as? NSNumber else { return nil }
+      let value = number.doubleValue
+      return value.isFinite && abs(value) <= 100_000 ? value : nil
+    }
+  }
+
+  private static func validFrame(_ frame: NSRect) -> Bool {
+    frame.minX.isFinite && frame.minY.isFinite &&
+      frame.width.isFinite && frame.height.isFinite && frame.width > 0 && frame.height > 0
+  }
+
   private func key(for role: GitDesktopWindowRole) -> String {
     switch role {
     case .repositoryLibrary:
@@ -699,6 +798,49 @@ private enum GitDesktopWindowHostError: LocalizedError {
   }
 }
 
+/// Coalesces window moves, saving on the default run loop after motion pauses.
+/// 中文：合并窗口移动事件，在拖动暂停后于默认运行循环保存。
+final class GitDesktopWindowMoveSave {
+  private var timer: Timer?
+  private var pending: (() -> Void)?
+
+  /// Keeps only the latest save and moves the same timer's deadline.
+  /// 中文：只保留最后一次保存请求，并延后同一个定时器的触发时间。
+  func schedule(_ save: @escaping () -> Void) {
+    pending = save
+    let deadline = Date().addingTimeInterval(0.18)
+    if let timer {
+      timer.fireDate = deadline
+      return
+    }
+    let timer = Timer(fire: deadline, interval: 0, repeats: false) { [weak self] _ in
+      self?.flush()
+    }
+    self.timer = timer
+    RunLoop.main.add(timer, forMode: .default)
+  }
+
+  /// Runs the pending save immediately before a close or ownership change.
+  /// 中文：在窗口关闭或归属切换前立即执行待保存请求。
+  func flush() {
+    let save = pending
+    cancel()
+    save?()
+  }
+
+  /// Discards a request superseded by a synchronous snapshot or window removal.
+  /// 中文：已有同步快照或窗口移除时丢弃旧请求。
+  func cancel() {
+    timer?.invalidate()
+    timer = nil
+    pending = nil
+  }
+
+  deinit {
+    timer?.invalidate()
+  }
+}
+
 final class WorkspaceFlutterWindowController: NSWindowController,
   NSWindowDelegate {
   private weak var coordinator: WindowCoordinator?
@@ -707,6 +849,7 @@ final class WorkspaceFlutterWindowController: NSWindowController,
   private let windowChannel: FlutterMethodChannel
   private let quickLookDataSource = GitDesktopQuickLookDataSource()
   private let historicalFileStore = GitDesktopHistoricalFileStore()
+  private let moveSave = GitDesktopWindowMoveSave()
   private var didShutDownEngine = false
   private var isPreparingForShutdown = false
   private var isPreparedForShutdown = false
@@ -877,10 +1020,8 @@ final class WorkspaceFlutterWindowController: NSWindowController,
     hasFileSelection: false
   )
 
-  /// 中文：创建独立工作区 Engine，并恢复共享的工作区窗口尺寸。
-  ///
-  /// English: Creates an independent workspace Engine and restores the shared
-  /// workspace-window size preference.
+  /// 中文：创建独立工作区 Engine，并恢复仓库上次使用的窗口位置和大小。
+  /// English: Creates an independent workspace Engine and restores its repository's frame.
   init(
     repositoryPath: String?,
     initialAction: String?,
@@ -924,8 +1065,9 @@ final class WorkspaceFlutterWindowController: NSWindowController,
     window.configure(role: .workspace)
     window.installFlutterViewController(flutterViewController)
     window.minSize = NSSize(width: 900, height: 600)
-    coordinator.restoreContentSize(of: window, for: .workspace)
-    window.center()
+    coordinator.restoreWindowPlacement(
+      of: window, for: .workspace, repositoryPath: repositoryPath
+    )
 
     self.coordinator = coordinator
     self.engine = engine
@@ -991,24 +1133,41 @@ final class WorkspaceFlutterWindowController: NSWindowController,
     return false
   }
 
-  /// 中文：用户结束实时缩放时立即保存工作区内容区尺寸。
-  ///
-  /// English: Saves the workspace content size when the user finishes a live
-  /// resize operation.
+  /// 中文：用户结束实时缩放时保存当前工作区或标签组几何。
+  /// English: Saves workspace or group geometry at the end of a live resize.
   func windowDidEndLiveResize(_ notification: Notification) {
-    guard let window else {
-      return
-    }
-    coordinator?.saveContentSize(of: window, for: .workspace)
+    guard let window else { return }
+    coordinator?.saveWindowPlacement(
+      of: window, for: .workspace, workspace: self
+    )
   }
 
-  /// 中文：关闭窗口时释放此工作区的协调与 Engine 资源。尺寸由用户结束实时
-  /// 缩放时保存，避免较旧的工作区关闭时覆盖最近调整的共享尺寸。
-  ///
-  /// English: Releases this workspace's coordinator and Engine resources on
-  /// close. Live resize completion owns persistence so an older workspace
-  /// cannot overwrite the most recently adjusted shared size while closing.
+  /// 中文：用户移动前台窗口时保存其位置和显示器。
+  /// English: Saves position and display when the foreground window moves.
+  func windowDidMove(_ notification: Notification) {
+    guard let window, window.isKeyWindow, !window.inLiveResize else { return }
+    moveSave.schedule { [weak self, weak window] in
+      guard let self, let window, self.window === window else { return }
+      self.coordinator?.saveWindowPlacement(of: window, for: .workspace, workspace: self)
+    }
+  }
+
+  /// Saves pending standalone or group geometry before changing tab ownership.
+  /// 中文：在变更标签归属前保存待写入的独立窗口或组窗口位置。
+  func flushPendingWindowMove() {
+    moveSave.flush()
+  }
+
+  /// Discards a move request when the coordinator is taking a fresh snapshot.
+  /// 中文：协调器即将直接保存最新位置时，取消待执行的移动保存。
+  func cancelPendingWindowMove() {
+    moveSave.cancel()
+  }
+
+  /// 中文：关闭窗口时释放此工作区的协调与 Engine 资源。
+  /// English: Releases this workspace's coordinator and Engine resources on close.
   func windowWillClose(_ notification: Notification) {
+    moveSave.cancel()
     coordinator?.workspaceWillClose(self)
     shutDownEngine()
   }
@@ -1102,6 +1261,24 @@ final class WorkspaceFlutterWindowController: NSWindowController,
           for: self
         )
         result(nil)
+      case "readWorkspaceLayout", "saveWorkspaceLayout":
+        guard self.hasVerifiedRepository,
+              let path = gitDesktopCanonicalRepositoryPath(repositoryPath),
+              self.repositoryPath == path else {
+          result(FlutterError(
+            code: "workspace_layout_unavailable",
+            message: "The workspace no longer owns this repository.",
+            details: nil
+          ))
+          return
+        }
+        if call.method == "readWorkspaceLayout" {
+          result(coordinator.workspaceLayout(for: path))
+        } else {
+          let changes = arguments?["changes"] as? [String: Any] ?? [:]
+          coordinator.saveWorkspaceLayout(changes, for: path)
+          result(nil)
+        }
       case "setWorkspaceMenuState":
         applyWorkspaceMenuState(arguments)
         result(nil)
@@ -1535,15 +1712,22 @@ private final class GitDesktopWorkspaceTabOverviewPanel: NSPanel {
 final class GitDesktopWorkspaceTabOverviewWindowController:
   NSWindowController, NSWindowDelegate {
   private weak var hostWindow: MainFlutterWindow?
+  private let rememberedFrame: NSRect?
+  private let moveSave = GitDesktopWindowMoveSave()
+  private let rememberFrame: (NSWindow) -> Void
   var onClose: (() -> Void)?
 
   init(
     hostWindow: MainFlutterWindow,
     windows: [MainFlutterWindow],
     selectedWindow: MainFlutterWindow,
-    selectionHandler: @escaping (MainFlutterWindow) -> Void
+    selectionHandler: @escaping (MainFlutterWindow) -> Void,
+    rememberedFrame: NSRect? = nil,
+    rememberFrame: @escaping (NSWindow) -> Void = { _ in }
   ) {
     self.hostWindow = hostWindow
+    self.rememberedFrame = rememberedFrame
+    self.rememberFrame = rememberFrame
     let tabs = windows.map { window in
       GitDesktopWorkspaceTabDefinition(
         title: window.title,
@@ -1578,11 +1762,17 @@ final class GitDesktopWorkspaceTabOverviewWindowController:
   func present() {
     guard let panel = window, let hostWindow else { return }
     let frame = panel.frame
+    let center = rememberedFrame ?? hostWindow.frame
+    let requested = NSRect(
+      x: center.midX - frame.width / 2, y: center.midY - frame.height / 2,
+      width: frame.width, height: frame.height
+    )
+    let display = NSScreen.screens.first { $0.visibleFrame.contains(
+      NSPoint(x: center.midX, y: center.midY)
+    ) } ?? hostWindow.screen ?? NSScreen.screens.first
+    let visible = display?.visibleFrame ?? requested
     panel.setFrameOrigin(
-      NSPoint(
-        x: hostWindow.frame.midX - (frame.width / 2),
-        y: hostWindow.frame.midY - (frame.height / 2)
-      )
+      gitDesktopWindowFrame(moving: requested, from: visible, to: visible).origin
     )
     hostWindow.addChildWindow(panel, ordered: .above)
     panel.makeKeyAndOrderFront(nil)
@@ -1601,11 +1791,20 @@ final class GitDesktopWorkspaceTabOverviewWindowController:
     }
   }
 
-  /// Releases the host relationship after either programmatic or user-driven
-  /// closure.
-  ///
-  /// 中文：程序或用户关闭总览后释放与宿主窗口的关系。
+  /// Stores the foreground overview location after dragging pauses.
+  /// 中文：在拖动暂停后保存前台标签总览的位置。
+  func windowDidMove(_ notification: Notification) {
+    guard let window, window.isKeyWindow else { return }
+    moveSave.schedule { [weak self, weak window] in
+      guard let self, let window, self.window === window else { return }
+      self.rememberFrame(window)
+    }
+  }
+
+  /// Flushes its final drag and releases the overview's host relationship.
+  /// 中文：关闭总览时保存最后一次拖动的位置，并解除窗口关联。
   func windowWillClose(_ notification: Notification) {
+    moveSave.flush()
     if let panel = notification.object as? NSWindow {
       hostWindow?.removeChildWindow(panel)
     }
@@ -1627,6 +1826,8 @@ final class WindowCoordinator {
     GitDesktopRepositoryLibraryPendingStore
   private let windowSizeStore: GitDesktopWindowSizeStore
   private var repositoryLibraryResizeObserver: NSObjectProtocol?
+  private let repositoryLibraryMoveSave = GitDesktopWindowMoveSave()
+  private var repositoryLibraryMoveObserver: NSObjectProtocol?
   private var repositoryLibraryCloseObserver: NSObjectProtocol?
   private var unregisteredWorkspaces: [
     ObjectIdentifier: WorkspaceFlutterWindowController
@@ -1676,8 +1877,16 @@ final class WindowCoordinator {
     removeRepositoryLibraryWindowObservers()
     repositoryLibraryWindow = window
     window.configure(role: .repositoryLibrary)
-    restoreContentSize(of: window, for: .repositoryLibrary)
-    window.center()
+    restoreWindowPlacement(of: window, for: .repositoryLibrary)
+    repositoryLibraryMoveObserver = NotificationCenter.default.addObserver(
+      forName: NSWindow.didMoveNotification, object: window, queue: .main
+    ) { [weak self, weak window] _ in
+      guard let self, let window, window.isKeyWindow, !window.inLiveResize else { return }
+      self.repositoryLibraryMoveSave.schedule { [weak self, weak window] in
+        guard let self, let window, self.repositoryLibraryWindow === window else { return }
+        self.saveWindowPlacement(of: window, for: .repositoryLibrary)
+      }
+    }
     repositoryLibraryResizeObserver = NotificationCenter.default.addObserver(
       forName: NSWindow.didEndLiveResizeNotification,
       object: window,
@@ -1686,7 +1895,7 @@ final class WindowCoordinator {
       guard let self, let window else {
         return
       }
-      self.saveContentSize(of: window, for: .repositoryLibrary)
+      self.saveWindowPlacement(of: window, for: .repositoryLibrary)
     }
     repositoryLibraryCloseObserver = NotificationCenter.default.addObserver(
       forName: NSWindow.willCloseNotification,
@@ -1696,7 +1905,7 @@ final class WindowCoordinator {
       guard let self, let window else {
         return
       }
-      self.saveContentSize(of: window, for: .repositoryLibrary)
+      self.saveWindowPlacement(of: window, for: .repositoryLibrary)
     }
 
     let channel = FlutterMethodChannel(
@@ -1756,14 +1965,19 @@ final class WindowCoordinator {
     restoreOpenWorkspacesAfterLaunch()
   }
 
-  /// 中文：按窗口角色恢复内容区尺寸，并限制在当前屏幕可见范围内。
-  ///
-  /// English: Restores a role-specific content size constrained to the current
-  /// screen's visible bounds.
-  func restoreContentSize(
+  /// 中文：按窗口或仓库恢复上次位置；旧尺寸偏好继续用作默认值。
+  /// English: Restores saved geometry by window or repository, with legacy size as fallback.
+  func restoreWindowPlacement(
     of window: NSWindow,
-    for role: GitDesktopWindowRole
+    for role: GitDesktopWindowRole,
+    repositoryPath: String? = nil
   ) {
+    let placement: GitDesktopWindowMemoryKey = role == .repositoryLibrary
+      ? .library : repositoryPath.map(GitDesktopWindowMemoryKey.repository) ?? .emptyWorkspace
+    if let frame = restoredFrame(for: placement) {
+      window.setFrame(frame, display: false)
+      return
+    }
     let defaultSize = NSSize(width: 1280, height: 800)
     let minimumSize = NSSize(width: 900, height: 600)
     let maximumSize = (window.screen ?? NSScreen.main).map { screen in
@@ -1771,23 +1985,92 @@ final class WindowCoordinator {
     }
     window.setContentSize(
       windowSizeStore.restoredSize(
-        for: role,
-        default: defaultSize,
-        minimum: minimumSize,
-        maximum: maximumSize
+        for: role, default: defaultSize, minimum: minimumSize, maximum: maximumSize
       )
     )
+    window.center()
   }
 
-  /// 中文：保存指定角色窗口的当前内容区尺寸，供后续启动恢复。
-  ///
-  /// English: Saves a role-specific window's current content size for a later
-  /// launch.
-  func saveContentSize(
+  /// 中文：选用上次显示器，若已断开则映射到当前主屏可见区域。
+  /// English: Uses the saved display when present, otherwise remaps to the primary display.
+  private func restoredFrame(for placement: GitDesktopWindowMemoryKey) -> NSRect? {
+    guard let saved = windowSizeStore.savedFrame(for: placement) else { return nil }
+    let screens = NSScreen.screens
+    let previousDisplay = screens.first { screen in
+      let id = displayID(for: screen)
+      if let uuid = saved.displayUUID {
+        return displayUUID(for: id) == uuid
+      }
+      return id == saved.displayID
+    }
+    guard let target = previousDisplay ?? screens.first else { return nil }
+    return saved.restoredFrame(on: target.visibleFrame)
+  }
+
+  private func displayID(for screen: NSScreen) -> UInt32 {
+    (screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?
+      .uint32Value ?? 0
+  }
+
+  private func displayUUID(for id: UInt32) -> String? {
+    guard id != 0,
+          let uuid = CGDisplayCreateUUIDFromDisplayID(id)?.takeRetainedValue()
+    else { return nil }
+    return CFUUIDCreateString(nil, uuid) as String
+  }
+
+  private func saveFrame(of window: NSWindow, for placement: GitDesktopWindowMemoryKey) {
+    guard !window.styleMask.contains(.fullScreen),
+          let screen = window.screen ?? NSScreen.screens.first else { return }
+    let id = displayID(for: screen)
+    windowSizeStore.saveFrame(GitDesktopSavedWindowFrame(
+      frame: window.frame, visibleFrame: screen.visibleFrame, displayID: id,
+      displayUUID: displayUUID(for: id)
+    ), for: placement)
+  }
+
+  /// 中文：保存当前独立窗口或可见标签组；忽略后台标签同步几何的回调。
+  /// English: Saves a standalone window or visible group, ignoring hidden tab frame sync.
+  func saveWindowPlacement(
     of window: NSWindow,
-    for role: GitDesktopWindowRole
+    for role: GitDesktopWindowRole,
+    workspace: WorkspaceFlutterWindowController? = nil
   ) {
-    windowSizeStore.save(window.contentLayoutRect.size, for: role)
+    if role == .repositoryLibrary {
+      repositoryLibraryMoveSave.cancel()
+      saveFrame(of: window, for: .library)
+      if !window.styleMask.contains(.fullScreen) {
+        windowSizeStore.save(window.contentLayoutRect.size, for: role)
+      }
+      return
+    }
+    guard let workspace = workspace ?? workspaceController(forKeyWindow: window),
+          !isActivatingMergedWorkspace else { return }
+    workspace.cancelPendingWindowMove()
+    if let window = window as? MainFlutterWindow, canManageMergedWorkspace(window) {
+      if window === selectedMergedWorkspaceWindow {
+        saveFrame(of: window, for: .mergedWorkspace)
+      }
+    } else if let path = workspace.repositoryPath {
+      if workspace.hasVerifiedRepository {
+        saveFrame(of: window, for: .repository(path))
+      }
+    } else if !window.styleMask.contains(.fullScreen) {
+      saveFrame(of: window, for: .emptyWorkspace)
+      windowSizeStore.save(window.contentLayoutRect.size, for: role)
+    }
+  }
+
+  /// 中文：读取已由窗口通道验证归属的仓库布局。
+  /// English: Reads layout for a repository verified by the owning channel.
+  func workspaceLayout(for path: String) -> [String: Double] {
+    windowSizeStore.workspaceLayout(for: path)
+  }
+
+  /// 中文：保存已由窗口通道验证归属的仓库布局。
+  /// English: Saves layout for a repository verified by the owning channel.
+  func saveWorkspaceLayout(_ changes: [String: Any], for path: String) {
+    windowSizeStore.saveWorkspaceLayout(changes, for: path)
   }
 
   /// 中文：移除旧首页窗口的尺寸监听，防止重建首页后收到失效回调。
@@ -1795,6 +2078,11 @@ final class WindowCoordinator {
   /// English: Removes size observers for the old home window so a replacement
   /// cannot receive stale callbacks.
   private func removeRepositoryLibraryWindowObservers() {
+    repositoryLibraryMoveSave.cancel()
+    if let repositoryLibraryMoveObserver {
+      NotificationCenter.default.removeObserver(repositoryLibraryMoveObserver)
+      self.repositoryLibraryMoveObserver = nil
+    }
     if let repositoryLibraryResizeObserver {
       NotificationCenter.default.removeObserver(repositoryLibraryResizeObserver)
       self.repositoryLibraryResizeObserver = nil
@@ -2200,8 +2488,13 @@ final class WindowCoordinator {
 
     workspaceIndex.remove(controller)
     unregisteredWorkspaces.removeValue(forKey: ObjectIdentifier(controller))
+    let wasEmpty = controller.repositoryPath == nil
     controller.repositoryPath = repositoryPath
     controller.hasVerifiedRepository = true
+    if wasEmpty, let window = controller.window,
+       let frame = restoredFrame(for: .repository(repositoryPath)) {
+      window.setFrame(frame, display: false)
+    }
     controller.window?.title = "\(URL(fileURLWithPath: repositoryPath).lastPathComponent) (Git)"
     if let window = controller.window as? MainFlutterWindow,
        mergedWorkspaceOrder.contains(ObjectIdentifier(window)) {
@@ -2261,7 +2554,8 @@ final class WindowCoordinator {
   /// English: Collects only the specified workspaces into the custom strip,
   /// leaving windows outside that batch independent.
   private func mergeWorkspaceWindows(
-    _ controllers: [WorkspaceFlutterWindowController]
+    _ controllers: [WorkspaceFlutterWindowController],
+    restoringPlacement: Bool = false
   ) {
     guard controllers.count > 1 else {
       return
@@ -2273,7 +2567,9 @@ final class WindowCoordinator {
           windows.contains(where: { $0 === primary }) else {
       return
     }
+    controllers.forEach { $0.flushPendingWindowMove() }
     let wasAlreadyMerged = mergedWorkspaceWindows.count > 1
+    let mergedFrameBeforeUpdate = selectedMergedWorkspaceWindow?.frame
     let windowIdentifiers = Set(windows.map(ObjectIdentifier.init))
     for previousWindow in mergedWorkspaceWindows
     where !windowIdentifiers.contains(ObjectIdentifier(previousWindow)) {
@@ -2287,7 +2583,13 @@ final class WindowCoordinator {
     if !wasAlreadyMerged {
       isMergedWorkspaceTabStripVisible = true
     }
-    let sharedFrame = primary.frame
+    let sharedFrame = restoringPlacement
+      ? (wasAlreadyMerged ? mergedFrameBeforeUpdate : restoredFrame(for: .mergedWorkspace))
+        ?? primary.frame
+      : primary.frame
+    if primary.frame != sharedFrame {
+      primary.setFrame(sharedFrame, display: false)
+    }
     windows.forEach { $0.cancelPendingBringToFront() }
     for window in windows where window !== primary {
       window.setFrame(sharedFrame, display: false)
@@ -2295,6 +2597,7 @@ final class WindowCoordinator {
     }
     refreshMergedWorkspaceTabStrips()
     primary.bringToFrontImmediately()
+    saveFrame(of: primary, for: .mergedWorkspace)
     persistOpenWorkspaces()
   }
 
@@ -2314,6 +2617,9 @@ final class WindowCoordinator {
     let closingWindow = controller.window as? MainFlutterWindow
     closingWindow?.cancelPendingBringToFront()
     let closingFrame = closingWindow?.frame
+    if !isTerminating, controller.hasVerifiedRepository, let closingWindow {
+      saveWindowPlacement(of: closingWindow, for: .workspace, workspace: controller)
+    }
     let closingIdentifier = closingWindow.map(ObjectIdentifier.init)
     let closingIndex = closingIdentifier.flatMap {
       mergedWorkspaceOrder.firstIndex(of: $0)
@@ -2444,7 +2750,7 @@ final class WindowCoordinator {
       workspaceIndex.host(for: $0)
     }.filter(\.hasVerifiedRepository)
     if controllers.count > 1 {
-      mergeWorkspaceWindows(controllers)
+      mergeWorkspaceWindows(controllers, restoringPlacement: true)
     }
   }
 
@@ -2540,6 +2846,10 @@ final class WindowCoordinator {
       selectionHandler: { [weak self] requestedWindow in
         self?.dismissWorkspaceTabOverview()
         self?.activateMergedWorkspace(requestedWindow)
+      },
+      rememberedFrame: restoredFrame(for: .tabOverview),
+      rememberFrame: { [weak self] panel in
+        self?.saveFrame(of: panel, for: .tabOverview)
       }
     )
     controller.onClose = { [weak self, weak controller] in
@@ -2651,6 +2961,7 @@ final class WindowCoordinator {
       restoredMergedWorkspacePathOrder,
       afterDetaching: detachedRepositoryPath
     )
+    workspaceController(forKeyWindow: detachedWindow)?.flushPendingWindowMove()
     let sharedFrame = detachedWindow.frame
     mergedWorkspaceOrder.remove(at: detachedIndex)
     detachedWindow.removeWorkspaceTabStrip()
@@ -2680,6 +2991,7 @@ final class WindowCoordinator {
     )
     detachedWindow.setFrame(detachedFrame, display: false)
     detachedWindow.bringToFrontImmediately()
+    saveWindowPlacement(of: detachedWindow, for: .workspace)
     persistOpenWorkspaces()
     return true
   }
@@ -2722,8 +3034,11 @@ final class WindowCoordinator {
     guard !isActivatingMergedWorkspace else {
       return
     }
-    isActivatingMergedWorkspace = true
     let previousWindow = selectedMergedWorkspaceWindow
+    if previousWindow !== window {
+      workspaceController(forKeyWindow: previousWindow)?.flushPendingWindowMove()
+    }
+    isActivatingMergedWorkspace = true
     let sharedFrame = previousWindow?.frame ?? window.frame
     if previousWindow !== window {
       previousWindow?.cancelPendingBringToFront()
@@ -2825,10 +3140,16 @@ final class WindowCoordinator {
     }
 
     if let repositoryLibraryWindow {
-      saveContentSize(of: repositoryLibraryWindow, for: .repositoryLibrary)
+      saveWindowPlacement(of: repositoryLibraryWindow, for: .repositoryLibrary)
     }
-    if let window = workspaceHistory.mostRecent?.window {
-      saveContentSize(of: window, for: .workspace)
+    for controller in controllers where controller.hasVerifiedRepository {
+      if let window = controller.window {
+        saveWindowPlacement(of: window, for: .workspace, workspace: controller)
+      }
+    }
+    if let recent = workspaceHistory.mostRecent, recent.repositoryPath == nil,
+       let window = recent.window {
+      saveWindowPlacement(of: window, for: .workspace, workspace: recent)
     }
 
     let group = DispatchGroup()
@@ -2978,7 +3299,7 @@ final class WindowCoordinator {
       workspaceIndex.host(for: $0)
     }
     if completion.shouldMerge, restoredControllers.count > 1 {
-      mergeWorkspaceWindows(restoredControllers)
+      mergeWorkspaceWindows(restoredControllers, restoringPlacement: true)
     } else {
       persistOpenWorkspaces()
     }
@@ -3261,7 +3582,7 @@ class AppDelegate: FlutterAppDelegate, NSMenuDelegate {
       to: targetScreen.visibleFrame
     )
     window.setFrame(targetFrame, display: true, animate: true)
-    windowCoordinator.saveContentSize(of: window, for: window.role)
+    windowCoordinator.saveWindowPlacement(of: window, for: window.role)
   }
 
   @IBAction func createPatchFromMenu(_ sender: Any?) {
@@ -3743,7 +4064,7 @@ class AppDelegate: FlutterAppDelegate, NSMenuDelegate {
       placement: placement
     )
     keyWindow.setFrame(targetFrame, display: true, animate: true)
-    windowCoordinator.saveContentSize(of: keyWindow, for: keyWindow.role)
+    windowCoordinator.saveWindowPlacement(of: keyWindow, for: keyWindow.role)
   }
 
   @IBAction func showRepositoryLibraryFromMenu(_ sender: Any?) {

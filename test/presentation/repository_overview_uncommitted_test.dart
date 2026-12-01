@@ -212,6 +212,58 @@ void main() {
     expect(action, RepositoryAction.push);
   });
 
+  testWidgets('groups diverged branch counts in a themed sidebar badge', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    const overview = RepositoryOverview(
+      data: RepositoryOverviewViewData.ready(
+        RepositoryViewData(
+          name: 'playground',
+          path: '/tmp/playground',
+          currentBranch: 'main',
+          refs: [
+            RepositoryRefViewData(
+              id: 'refs/heads/main',
+              label: 'main',
+              kind: RepositoryRefKind.localBranch,
+              isCurrent: true,
+              ahead: 169,
+              behind: 3,
+            ),
+            RepositoryRefViewData(
+              id: 'refs/heads/synced',
+              label: 'synced',
+              kind: RepositoryRefKind.localBranch,
+            ),
+          ],
+        ),
+      ),
+    );
+    final badge = find.byKey(
+      const ValueKey('ref-tracking-badge:refs/heads/main'),
+    );
+    for (final theme in [ThemeData.light(), ThemeData.dark()]) {
+      await tester.pumpWidget(MaterialApp(theme: theme, home: overview));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.descendant(of: badge, matching: find.text('↑169 ↓3')),
+        findsOneWidget,
+      );
+      final decoration =
+          tester.widget<DecoratedBox>(badge).decoration as BoxDecoration;
+      expect(decoration.color, theme.colorScheme.surfaceContainerHighest);
+      expect(
+        find.byKey(const ValueKey('ref-tracking-badge:refs/heads/synced')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   testWidgets('shows uncommitted changes above history without leaving it', (
     tester,
   ) async {
@@ -265,6 +317,129 @@ void main() {
     expect(uncommittedChangesSelected, isTrue);
     expect(find.text('历史'), findsWidgets);
   });
+
+  for (final detached in [false, true]) {
+    for (final headIndex in [0, 2, -1]) {
+      testWidgets(
+        'connects workspace to visible HEAD only (detached=$detached, head=$headIndex)',
+        (tester) async {
+          await tester.binding.setSurfaceSize(const Size(1280, 800));
+          addTearDown(() => tester.binding.setSurfaceSize(null));
+          final headOid = headIndex < 0 ? 'missing' : 'commit-$headIndex';
+          final nodes = [
+            const CommitGraphNode(oid: 'commit-0', parents: ['commit-1']),
+            const CommitGraphNode(oid: 'commit-1', parents: ['commit-2']),
+            const CommitGraphNode(oid: 'commit-2', parents: ['commit-3']),
+            const CommitGraphNode(oid: 'commit-3'),
+          ];
+          final graphs = buildCommitGraph(
+            nodes,
+            headId: headOid,
+            isDetachedHead: detached,
+          );
+          final theme = detached ? ThemeData.dark() : ThemeData.light();
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: theme,
+              home: RepositoryOverview(
+                data: RepositoryOverviewViewData.ready(
+                  RepositoryViewData(
+                    name: 'graph-fixture',
+                    path: '/graph-fixture',
+                    currentBranch: detached ? 'HEAD' : 'main',
+                    headOid: headOid,
+                    isDetachedHead: detached,
+                    isWorkingTreeClean: false,
+                    commits: [
+                      for (var index = 0; index < nodes.length; index++)
+                        CommitViewData(
+                          oid: nodes[index].oid,
+                          shortOid: nodes[index].oid,
+                          subject: 'Commit $index',
+                          author: 'Test',
+                          relativeDate: 'today',
+                          parents: nodes[index].parents,
+                          graph: graphs[index],
+                          isHead: index == headIndex,
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+          final workspace = tester.widget<CustomPaint>(
+            find
+                .descendant(
+                  of: find.byKey(const ValueKey('uncommitted-changes-row')),
+                  matching: find.byType(CustomPaint),
+                )
+                .first,
+          );
+          final canvas = TestRecordingCanvas();
+          workspace.painter!.paint(canvas, const Size(96, 24));
+          final circle = canvas.invocations
+              .firstWhere((call) => call.invocation.memberName == #drawCircle)
+              .invocation;
+          final x = (circle.positionalArguments[0] as Offset).dx;
+          final railColor = theme.colorScheme.onSurfaceVariant;
+          expect(
+            (Canvas canvas) =>
+                workspace.painter!.paint(canvas, const Size(96, 24)),
+            headIndex < 0
+                ? isNot(paints..rect(rect: Rect.fromLTRB(x - 1, 12, x + 1, 24)))
+                : (paints..rect(
+                    rect: Rect.fromLTRB(x - 1, 12, x + 1, 24),
+                    color: railColor,
+                  )),
+          );
+          final cells = tester
+              .widgetList<CustomPaint>(
+                find.byKey(const ValueKey('commit-graph-canvas')),
+              )
+              .toList();
+          expect(cells, hasLength(nodes.length));
+          for (var index = 0; index < cells.length; index++) {
+            final commitCanvas = TestRecordingCanvas();
+            cells[index].painter!.paint(commitCanvas, const Size(96, 24));
+            final workspaceRails = commitCanvas.invocations
+                .map((call) => call.invocation)
+                .where(
+                  (call) =>
+                      call.memberName == #drawRect &&
+                      (call.positionalArguments[1] as Paint).color.toARGB32() ==
+                          railColor.toARGB32(),
+                )
+                .map((call) => call.positionalArguments[0] as Rect)
+                .toList();
+            expect(
+              workspaceRails,
+              index <= headIndex
+                  ? contains(
+                      Rect.fromLTRB(
+                        x - 1,
+                        0,
+                        x + 1,
+                        index == headIndex ? 12 : 24,
+                      ),
+                    )
+                  : isEmpty,
+              reason: 'Workspace rail on commit row $index',
+            );
+            if (headIndex < 0 && index == 0) {
+              expect(
+                commitCanvas.invocations
+                    .where((call) => call.invocation.memberName == #drawRect)
+                    .map((call) => call.invocation.positionalArguments[0]),
+                isNot(contains(Rect.fromLTRB(x - 1, 0, x + 1, 12))),
+              );
+            }
+          }
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
 
   testWidgets('separates staged and unstaged files into labeled groups', (
     tester,

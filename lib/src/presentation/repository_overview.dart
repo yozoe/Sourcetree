@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'models/repository_overview_view_data.dart';
+import 'workspace_layout_memory.dart';
 
 export 'models/repository_overview_view_data.dart';
 
@@ -158,7 +159,20 @@ enum _InspectorTab { changes, details }
 enum _CompactPane { refs, history, changes, details }
 
 class _RepositoryOverviewState extends State<RepositoryOverview> {
-  late RepositoryOverviewLayout _layout = widget.initialLayout;
+  late RepositoryOverviewLayout _localLayout = widget.initialLayout;
+
+  /// Reads the restored layout, falling back to this view's initial dimensions.
+  /// 中文：读取已恢复的布局，缺失项使用视图初始尺寸。
+  RepositoryOverviewLayout get _layout {
+    final memory = WorkspaceLayoutMemory.of(context);
+    if (memory == null) return _localLayout;
+    return widget.initialLayout.copyWith(
+      navigationWidth: memory['navigationWidth'],
+      detailsWidth: memory['detailsWidth'],
+      changesHeight: memory['changesHeight'],
+    );
+  }
+
   _InspectorTab _inspectorTab = _InspectorTab.changes;
   _CompactPane _compactPane = _CompactPane.history;
   String? _selectedRefId;
@@ -169,7 +183,7 @@ class _RepositoryOverviewState extends State<RepositoryOverview> {
   void didUpdateWidget(RepositoryOverview oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.initialLayout != widget.initialLayout) {
-      _layout = widget.initialLayout;
+      _localLayout = widget.initialLayout;
     }
     final previousRepository = oldWidget.data.repository;
     final repository = widget.data.repository;
@@ -232,7 +246,16 @@ class _RepositoryOverviewState extends State<RepositoryOverview> {
   /// English: Updates the resizable-pane layout and notifies the parent
   /// callback so the new dimensions can be retained.
   void _updateLayout(RepositoryOverviewLayout next) {
-    setState(() => _layout = next);
+    final previous = _layout;
+    WorkspaceLayoutMemory.of(context)?.record({
+      if (next.navigationWidth != previous.navigationWidth)
+        'navigationWidth': next.navigationWidth,
+      if (next.detailsWidth != previous.detailsWidth)
+        'detailsWidth': next.detailsWidth,
+      if (next.changesHeight != previous.changesHeight)
+        'changesHeight': next.changesHeight,
+    });
+    setState(() => _localLayout = next);
     widget.callbacks.onLayoutChanged?.call(next);
   }
 
@@ -251,6 +274,7 @@ class _RepositoryOverviewState extends State<RepositoryOverview> {
         onSelected: widget.callbacks.onCommitFileSelected,
         onContextAction: widget.callbacks.onCommitFileContextAction,
         title: '贮藏改动',
+        layoutKey: 'stashFilesWidth',
       );
 
   /// 中文：构建占满引用导航右侧的工作区文件状态与提交入口。
@@ -2115,8 +2139,8 @@ class _RefTile extends StatelessWidget {
     if (selection != null) handler(selection);
   }
 
-  /// 中文：构建当前组件的界面。
-  /// English: Builds the current component UI.
+  /// 中文：构建引用导航行，在分支名称右侧显示领先和落后的计数标签。
+  /// English: Builds the reference row with an ahead/behind badge beside the branch name.
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
@@ -2202,17 +2226,33 @@ class _RefTile extends StatelessWidget {
                             ),
                           ),
                         ),
-                        if (tracking.isNotEmpty)
-                          Text(
-                            tracking,
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: colors.onSurfaceVariant,
-                              fontFeatures: const [
-                                FontFeature.tabularFigures(),
-                              ],
+                        if (tracking.isNotEmpty) ...[
+                          const SizedBox(width: 4),
+                          DecoratedBox(
+                            key: ValueKey<String>(
+                              'ref-tracking-badge:${ref.id}',
                             ),
-                          )
-                        else if (ref.childCount case final int count)
+                            decoration: BoxDecoration(
+                              color: colors.surfaceContainerHighest,
+                              borderRadius: BorderRadius.circular(4),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 5,
+                                vertical: 2,
+                              ),
+                              child: Text(
+                                tracking,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: colors.onSurface,
+                                  fontFeatures: const [
+                                    FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ] else if (ref.childCount case final int count)
                           Text(
                             '$count',
                             style: theme.textTheme.labelSmall?.copyWith(
@@ -2383,12 +2423,10 @@ class _HistoryPaneState extends State<_HistoryPane> {
   double? _authorColumnWidth;
   double? _dateColumnWidth;
 
-  // Building a fallback graph is O(n) in the loaded history.  Keep the
-  // derived value for the current immutable commit list so resizing columns
-  // or switching inspector tabs does not rebuild the whole graph.
-  List<CommitViewData>? _fallbackGraphCommits;
-  String? _fallbackGraphHeadId;
-  bool? _fallbackGraphDetachedHead;
+  List<CommitViewData>? _historyGraphCommits;
+  String? _historyGraphHeadId;
+  bool? _historyGraphDetachedHead;
+  int _workspaceHeadIndex = -1;
   Map<String, CommitGraphViewData> _fallbackGraphCache =
       const <String, CommitGraphViewData>{};
 
@@ -2439,8 +2477,8 @@ class _HistoryPaneState extends State<_HistoryPane> {
     super.dispose();
   }
 
-  /// 中文：构建当前组件的界面。
-  /// English: Builds the current component UI.
+  /// 中文：构建历史列表，窗口缩放和列宽调整复用已计算的提交图数据。
+  /// English: Builds history using cached graph data during window and column resizing.
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
@@ -2449,21 +2487,13 @@ class _HistoryPaneState extends State<_HistoryPane> {
         widget.includeUncommittedChanges &&
         !widget.repository.isWorkingTreeClean;
     final commits = _visibleCommits(widget.repository);
-    final fallbackGraphs =
-        commits.every(
-          (commit) =>
-              commit.graph.lane == 0 &&
-              commit.graph.colorIndex == 0 &&
-              commit.graph.activeLanes.length == 1 &&
-              commit.graph.activeLanes.first == 0 &&
-              commit.graph.parentLanes.length <= 1,
-        )
-        ? _fallbackGraphsForCached(
-            commits,
-            headId: widget.repository.headOid,
-            isDetachedHead: widget.repository.isDetachedHead,
-          )
-        : const <String, CommitGraphViewData>{};
+    _updateHistoryGraphCache(
+      commits,
+      headId: widget.repository.headOid,
+      isDetachedHead: widget.repository.isDetachedHead,
+    );
+    final fallbackGraphs = _fallbackGraphCache;
+    final workspaceHeadIndex = _workspaceHeadIndex;
     final uncommittedChangesSelected =
         widget.repository.isUncommittedChangesSelected;
     final historyRowCount = commits.length + (showUncommittedChanges ? 1 : 0);
@@ -2552,6 +2582,8 @@ class _HistoryPaneState extends State<_HistoryPane> {
                                           isSelected:
                                               uncommittedChangesSelected,
                                           compactGraph: _compactGraph,
+                                          connectsToHead:
+                                              workspaceHeadIndex >= 0,
                                           widths: widths,
                                           onTap: widget
                                               .onUncommittedChangesSelected,
@@ -2567,14 +2599,17 @@ class _HistoryPaneState extends State<_HistoryPane> {
                                           commit.graph;
                                       final graphWithWorkspace = graph.copyWith(
                                         hasWorkspaceNode:
-                                            showUncommittedChanges,
+                                            showUncommittedChanges &&
+                                            commitIndex <= workspaceHeadIndex,
                                         hasPreviousNode:
                                             showUncommittedChanges &&
+                                                workspaceHeadIndex >= 0 &&
                                                 commitIndex == 0
                                             ? true
                                             : null,
                                         additionalPreviousLanes:
                                             showUncommittedChanges &&
+                                                workspaceHeadIndex >= 0 &&
                                                 commitIndex == 0
                                             ? const {0}
                                             : const {},
@@ -2645,26 +2680,37 @@ class _HistoryPaneState extends State<_HistoryPane> {
     );
   }
 
+  /// Resolves preferred history widths and shrinks them to the current viewport.
+  /// 中文：读取历史列宽偏好，并按当前视口收缩。
   _HistoryColumnWidths _historyColumnWidths(
     double availableWidth, {
     required bool compact,
   }) {
+    final memory = WorkspaceLayoutMemory.of(context);
     final graphMinimum = _historyGraphMinimumWidth;
     final commitMinimum = _historyCommitMinimumWidth;
     final authorMinimum = _historyAuthorMinimumWidth;
     final dateMinimum = _historyDateMinimumWidth;
-    final graphPreferred = (_graphColumnWidth ?? (compact ? 70 : 96))
-        .clamp(graphMinimum, availableWidth)
-        .toDouble();
-    final commitPreferred = (_commitColumnWidth ?? (compact ? 82 : 108))
-        .clamp(commitMinimum, availableWidth)
-        .toDouble();
-    final authorPreferred = (_authorColumnWidth ?? (compact ? 130 : 180))
-        .clamp(authorMinimum, availableWidth)
-        .toDouble();
-    final datePreferred = (_dateColumnWidth ?? (compact ? 75 : 86))
-        .clamp(dateMinimum, availableWidth)
-        .toDouble();
+    final graphPreferred =
+        ((memory == null ? _graphColumnWidth : memory['historyGraph']) ??
+                (compact ? 70 : 96))
+            .clamp(graphMinimum, availableWidth)
+            .toDouble();
+    final commitPreferred =
+        ((memory == null ? _commitColumnWidth : memory['historyCommit']) ??
+                (compact ? 82 : 108))
+            .clamp(commitMinimum, availableWidth)
+            .toDouble();
+    final authorPreferred =
+        ((memory == null ? _authorColumnWidth : memory['historyAuthor']) ??
+                (compact ? 130 : 180))
+            .clamp(authorMinimum, availableWidth)
+            .toDouble();
+    final datePreferred =
+        ((memory == null ? _dateColumnWidth : memory['historyDate']) ??
+                (compact ? 75 : 86))
+            .clamp(dateMinimum, availableWidth)
+            .toDouble();
     final preferredFixedWidth =
         graphPreferred + commitPreferred + authorPreferred + datePreferred;
     final availableFixedWidth = math.max(
@@ -2714,6 +2760,8 @@ class _HistoryPaneState extends State<_HistoryPane> {
     );
   }
 
+  /// Resizes the description column by saving the adjacent commit width.
+  /// 中文：通过保存相邻提交列的宽度来调整描述列。
   void _resizeDescriptionColumn(_HistoryColumnWidths widths, double delta) {
     // The description column fills the remaining space, so changing its
     // trailing edge changes the adjacent commit column in the opposite
@@ -2731,6 +2779,7 @@ class _HistoryPaneState extends State<_HistoryPane> {
     final nextCommit = (currentCommit - delta)
         .clamp(widths.commitMinimum, commitMaximum)
         .toDouble();
+    WorkspaceLayoutMemory.of(context)?.record({'historyCommit': nextCommit});
     setState(() => _commitColumnWidth = nextCommit);
   }
 
@@ -2754,6 +2803,8 @@ class _HistoryPaneState extends State<_HistoryPane> {
         .toDouble();
   }
 
+  /// Saves the graph column width within the remaining history space.
+  /// 中文：在历史可用空间内调整并保存图表列宽。
   void _resizeGraphColumn(_HistoryColumnWidths widths, double delta) {
     final currentGraph = widths.graph;
     final maxGraph = math.max(
@@ -2767,9 +2818,12 @@ class _HistoryPaneState extends State<_HistoryPane> {
     final nextGraph = (currentGraph + delta)
         .clamp(widths.graphMinimum, maxGraph)
         .toDouble();
+    WorkspaceLayoutMemory.of(context)?.record({'historyGraph': nextGraph});
     setState(() => _graphColumnWidth = nextGraph);
   }
 
+  /// Saves the two widths affected by the commit/author divider.
+  /// 中文：一并保存提交与作者分隔线两侧的宽度。
   void _resizeCommitColumn(_HistoryColumnWidths widths, double delta) {
     // Keep the divider under the pointer by resizing both adjacent columns.
     final currentCommit = widths.commit;
@@ -2780,12 +2834,18 @@ class _HistoryPaneState extends State<_HistoryPane> {
           currentAuthor - widths.authorMinimum,
         )
         .toDouble();
+    WorkspaceLayoutMemory.of(context)?.record({
+      'historyCommit': currentCommit + appliedDelta,
+      'historyAuthor': currentAuthor - appliedDelta,
+    });
     setState(() {
       _commitColumnWidth = currentCommit + appliedDelta;
       _authorColumnWidth = currentAuthor - appliedDelta;
     });
   }
 
+  /// Saves the two widths affected by the author/date divider.
+  /// 中文：一并保存作者与日期分隔线两侧的宽度。
   void _resizeAuthorColumn(_HistoryColumnWidths widths, double delta) {
     // Keep the divider under the pointer by resizing both adjacent columns.
     final currentAuthor = widths.author;
@@ -2796,6 +2856,10 @@ class _HistoryPaneState extends State<_HistoryPane> {
           currentDate - widths.dateMinimum,
         )
         .toDouble();
+    WorkspaceLayoutMemory.of(context)?.record({
+      'historyAuthor': currentAuthor + appliedDelta,
+      'historyDate': currentDate - appliedDelta,
+    });
     setState(() {
       _authorColumnWidth = currentAuthor + appliedDelta;
       _dateColumnWidth = currentDate - appliedDelta;
@@ -2832,30 +2896,39 @@ class _HistoryPaneState extends State<_HistoryPane> {
     };
   }
 
-  /// 中文：缓存当前历史列表的后备 Graph，避免普通布局重建重复 O(n) 计算。
-  ///
-  /// English: Caches the fallback graph for the current history list so
-  /// routine layout rebuilds do not repeat the O(n) calculation.
-  Map<String, CommitGraphViewData> _fallbackGraphsForCached(
+  /// Recomputes the fallback graph and HEAD row only when history inputs change.
+  /// 中文：仅在历史数据或 HEAD 变化时重新计算后备图和 HEAD 所在行。
+  void _updateHistoryGraphCache(
     List<CommitViewData> commits, {
     required String? headId,
     required bool isDetachedHead,
   }) {
-    if (identical(_fallbackGraphCommits, commits) &&
-        _fallbackGraphHeadId == headId &&
-        _fallbackGraphDetachedHead == isDetachedHead) {
-      return _fallbackGraphCache;
+    if (identical(_historyGraphCommits, commits) &&
+        _historyGraphHeadId == headId &&
+        _historyGraphDetachedHead == isDetachedHead) {
+      return;
     }
-    final next = _fallbackGraphsFor(
-      commits,
-      headId: headId,
-      isDetachedHead: isDetachedHead,
+    _historyGraphCommits = commits;
+    _historyGraphHeadId = headId;
+    _historyGraphDetachedHead = isDetachedHead;
+    _workspaceHeadIndex = commits.indexWhere(
+      (commit) => commit.oid == headId || commit.isHead,
     );
-    _fallbackGraphCommits = commits;
-    _fallbackGraphHeadId = headId;
-    _fallbackGraphDetachedHead = isDetachedHead;
-    _fallbackGraphCache = next;
-    return next;
+    final needsFallback = commits.every(
+      (commit) =>
+          commit.graph.lane == 0 &&
+          commit.graph.colorIndex == 0 &&
+          commit.graph.activeLanes.length == 1 &&
+          commit.graph.activeLanes.first == 0 &&
+          commit.graph.parentLanes.length <= 1,
+    );
+    _fallbackGraphCache = needsFallback
+        ? _fallbackGraphsFor(
+            commits,
+            headId: headId,
+            isDetachedHead: isDetachedHead,
+          )
+        : const <String, CommitGraphViewData>{};
   }
 }
 
@@ -2909,12 +2982,14 @@ class _UncommittedChangesRow extends StatelessWidget {
   const _UncommittedChangesRow({
     required this.isSelected,
     required this.compactGraph,
+    required this.connectsToHead,
     required this.widths,
     required this.onTap,
   });
 
   final bool isSelected;
   final bool compactGraph;
+  final bool connectsToHead;
   final _HistoryColumnWidths widths;
   final VoidCallback? onTap;
 
@@ -2948,6 +3023,7 @@ class _UncommittedChangesRow extends StatelessWidget {
                       color: colors.onSurfaceVariant,
                       selected: isSelected,
                       compact: compactGraph,
+                      connectsToHead: connectsToHead,
                     ),
                   ),
                 ),
@@ -3003,18 +3079,24 @@ class _UncommittedGraphPainter extends CustomPainter {
     required this.color,
     required this.selected,
     required this.compact,
+    required this.connectsToHead,
   });
 
   final Color color;
   final bool selected;
   final bool compact;
+  final bool connectsToHead;
 
+  /// 中文：绘制工作区节点，仅在可见历史包含 HEAD 时向下连接。
+  /// English: Paints the workspace node, connecting down only to a visible HEAD.
   @override
   void paint(Canvas canvas, Size size) {
     final x = _historyGraphLaneStart(compact);
     final y = size.height / 2;
     final rail = Paint()..color = color;
-    canvas.drawRect(Rect.fromLTRB(x - 1.5, y, x + 1.5, size.height), rail);
+    if (connectsToHead) {
+      canvas.drawRect(Rect.fromLTRB(x - 1, y, x + 1, size.height), rail);
+    }
     canvas.drawCircle(
       Offset(x, y),
       5,
@@ -3034,11 +3116,14 @@ class _UncommittedGraphPainter extends CustomPainter {
     }
   }
 
+  /// 中文：节点样式或 HEAD 连接变化时重新绘制。
+  /// English: Repaints when node styling or the HEAD connection changes.
   @override
   bool shouldRepaint(_UncommittedGraphPainter oldDelegate) =>
       oldDelegate.color != color ||
       oldDelegate.selected != selected ||
-      oldDelegate.compact != compact;
+      oldDelegate.compact != compact ||
+      oldDelegate.connectsToHead != connectsToHead;
 }
 
 /// Displays the history column labels while retaining keyboard-accessible
@@ -3632,10 +3717,8 @@ class _CommitGraphPainter extends CustomPainter {
     );
     canvas.save();
     canvas.clipRect(Rect.fromLTWH(0, 0, graphRightEdge, size.height));
-    if (graph.hasReservedHeadLane && graph.hasWorkspaceNode) {
-      final reservedRailBottom = graph.lane == 0 && graph.parentLanes.isEmpty
-          ? centerY
-          : size.height;
+    if (graph.hasWorkspaceNode) {
+      final reservedRailBottom = graph.lane == 0 ? centerY : size.height;
       _drawVerticalRail(
         canvas,
         x: _laneX(0),
@@ -4091,6 +4174,7 @@ class _CommitChangesPane extends StatefulWidget {
     this.onContextAction,
     this.onHunkAction,
     this.title = '提交改动',
+    this.layoutKey = 'commitFilesWidth',
   });
 
   final RepositoryViewData repository;
@@ -4098,6 +4182,7 @@ class _CommitChangesPane extends StatefulWidget {
   final RepositoryCommitFileContextActionCallback? onContextAction;
   final RepositoryDiffHunkActionCallback? onHunkAction;
   final String title;
+  final String layoutKey;
 
   @override
   State<_CommitChangesPane> createState() => _CommitChangesPaneState();
@@ -4106,12 +4191,14 @@ class _CommitChangesPane extends StatefulWidget {
 class _CommitChangesPaneState extends State<_CommitChangesPane> {
   double? _fileListWidth;
 
-  /// 中文：构建当前组件的界面。
-  /// English: Builds the current component UI.
+  /// 中文：构建文件和 Diff 面板，并恢复拖动后的列表宽度。
+  /// English: Builds the file and Diff panes with the saved list width.
   @override
   Widget build(BuildContext context) {
+    final memory = WorkspaceLayoutMemory.of(context);
     final repository = widget.repository;
     final files = repository.commitChanges;
+    final widthKey = widget.layoutKey;
     return Material(
       color: Theme.of(context).colorScheme.surface,
       child: Column(
@@ -4153,18 +4240,26 @@ class _CommitChangesPaneState extends State<_CommitChangesPane> {
                         180.0,
                         constraints.maxWidth - 300,
                       );
-                      final fileListWidth = (_fileListWidth ?? defaultWidth)
-                          .clamp(180.0, maximumWidth)
-                          .toDouble();
+                      final fileListWidth =
+                          ((memory == null
+                                      ? _fileListWidth
+                                      : memory[widthKey]) ??
+                                  defaultWidth)
+                              .clamp(180.0, maximumWidth)
+                              .toDouble();
                       return Row(
                         children: [
                           SizedBox(width: fileListWidth, child: list),
                           _ResizeDivider(
                             axis: Axis.vertical,
                             semanticsLabel: '调整提交文件列表宽度',
-                            onDelta: (delta) => setState(() {
-                              _fileListWidth = fileListWidth + delta;
-                            }),
+                            onDelta: (delta) {
+                              final width = (fileListWidth + delta)
+                                  .clamp(180.0, maximumWidth)
+                                  .toDouble();
+                              memory?.record({widthKey: width});
+                              setState(() => _fileListWidth = width);
+                            },
                           ),
                           Expanded(
                             child: _DiffPreview(
@@ -4479,10 +4574,11 @@ class _ChangesPane extends StatefulWidget {
 class _ChangesPaneState extends State<_ChangesPane> {
   double? _fileListWidth;
 
-  /// 中文：构建当前组件的界面。
-  /// English: Builds the current component UI.
+  /// 中文：构建文件和 Diff 面板，并恢复拖动后的列表宽度。
+  /// English: Builds the file and Diff panes with the saved list width.
   @override
   Widget build(BuildContext context) {
+    final memory = WorkspaceLayoutMemory.of(context);
     final repository = widget.repository;
     return Material(
       color: Theme.of(context).colorScheme.surface,
@@ -4543,9 +4639,13 @@ class _ChangesPaneState extends State<_ChangesPane> {
                   180.0,
                   constraints.maxWidth - 300,
                 );
-                final fileListWidth = (_fileListWidth ?? defaultWidth)
-                    .clamp(180.0, maximumWidth)
-                    .toDouble();
+                final fileListWidth =
+                    ((memory == null
+                                ? _fileListWidth
+                                : memory['workingFilesWidth']) ??
+                            defaultWidth)
+                        .clamp(180.0, maximumWidth)
+                        .toDouble();
                 return Row(
                   children: [
                     SizedBox(
@@ -4579,9 +4679,13 @@ class _ChangesPaneState extends State<_ChangesPane> {
                     _ResizeDivider(
                       axis: Axis.vertical,
                       semanticsLabel: '调整文件列表宽度',
-                      onDelta: (delta) => setState(() {
-                        _fileListWidth = fileListWidth + delta;
-                      }),
+                      onDelta: (delta) {
+                        final width = (fileListWidth + delta)
+                            .clamp(180.0, maximumWidth)
+                            .toDouble();
+                        memory?.record({'workingFilesWidth': width});
+                        setState(() => _fileListWidth = width);
+                      },
                     ),
                     Expanded(
                       child: _DiffPreview(
@@ -4919,6 +5023,7 @@ class _ChangeListState extends State<_ChangeList> {
       );
     }
 
+    final memory = WorkspaceLayoutMemory.of(context);
     final staged = widget.changes.where((change) => change.isStaged).toList();
     final unstaged = widget.changes
         .where((change) => !change.isStaged)
@@ -4935,9 +5040,11 @@ class _ChangeListState extends State<_ChangeList> {
         final defaultStagedHeight = staged.isEmpty
             ? math.min(136, maximumStagedHeight)
             : math.min(availableHeight * .42, maximumStagedHeight);
-        final stagedHeight = (_stagedHeight ?? defaultStagedHeight)
-            .clamp(minimumGroupHeight, maximumStagedHeight)
-            .toDouble();
+        final stagedHeight =
+            ((memory == null ? _stagedHeight : memory['stagedHeight']) ??
+                    defaultStagedHeight)
+                .clamp(minimumGroupHeight, maximumStagedHeight)
+                .toDouble();
         return Column(
           children: [
             SizedBox(
@@ -4951,9 +5058,13 @@ class _ChangeListState extends State<_ChangeList> {
             _ResizeDivider(
               axis: Axis.horizontal,
               semanticsLabel: '调整已暂存文件区域高度',
-              onDelta: (delta) => setState(() {
-                _stagedHeight = stagedHeight + delta;
-              }),
+              onDelta: (delta) {
+                final height = (stagedHeight + delta)
+                    .clamp(minimumGroupHeight, maximumStagedHeight)
+                    .toDouble();
+                memory?.record({'stagedHeight': height});
+                setState(() => _stagedHeight = height);
+              },
             ),
             Expanded(
               child: _buildChangeGroup(

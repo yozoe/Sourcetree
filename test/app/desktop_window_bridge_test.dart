@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:git_desktop/src/app/desktop_window_bridge.dart';
@@ -11,6 +13,47 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null);
   });
+
+  test(
+    'flushes the final batched layout before acknowledging window close',
+    () async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final acknowledgement = Completer<void>();
+      final writes = <MethodCall>[];
+      messenger.setMockMethodCallHandler(channel, (call) {
+        writes.add(call);
+        return acknowledgement.future;
+      });
+      DesktopWindowBridge.setWorkspaceActionHandler((_) {});
+      addTearDown(() => DesktopWindowBridge.setWorkspaceActionHandler(null));
+
+      DesktopWindowBridge.queueWorkspaceLayoutSave('/repo', {
+        'navigationWidth': 250,
+        'historyGraph': 110,
+      });
+      DesktopWindowBridge.queueWorkspaceLayoutSave('/repo', {
+        'navigationWidth': 264,
+      });
+      expect(writes, isEmpty);
+      var closed = false;
+      final close = messenger.handlePlatformMessage(
+        channel.name,
+        channel.codec.encodeMethodCall(const MethodCall('prepareToClose')),
+        (_) => closed = true,
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(closed, isFalse);
+      expect(writes.single.method, 'saveWorkspaceLayout');
+      expect(writes.single.arguments, {
+        'repositoryPath': '/repo',
+        'changes': {'navigationWidth': 264.0, 'historyGraph': 110.0},
+      });
+      acknowledgement.complete();
+      await close;
+      expect(closed, isTrue);
+    },
+  );
 
   test(
     'sends mutation capability snapshots to the native workspace menu',

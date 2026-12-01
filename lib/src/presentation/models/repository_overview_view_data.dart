@@ -571,8 +571,8 @@ final class CommitGraphViewData {
   final List<int> incomingLanes;
   final Map<int, int> incomingLaneColorIndices;
 
-  /// 中文：当前历史列表是否包含顶部的工作区虚拟节点。
-  /// English: Whether the history list contains the virtual workspace row.
+  /// 中文：当前行是否承载从工作区虚拟节点到可见 HEAD 的连接。
+  /// English: Whether this row carries the workspace connection to a visible HEAD.
   final bool hasWorkspaceNode;
   final List<int> parentLanes;
   final List<int> parentLaneColorIndices;

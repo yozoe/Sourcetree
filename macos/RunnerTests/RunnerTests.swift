@@ -1113,6 +1113,70 @@ class RunnerTests: XCTestCase {
     )
   }
 
+  func testWindowMovePersistenceCoalescesAndCancelsPendingSnapshots() {
+    let save = GitDesktopWindowMoveSave()
+    var snapshots: [Int] = []
+    for position in 1...40 {
+      save.schedule { snapshots.append(position) }
+    }
+    XCTAssertTrue(snapshots.isEmpty)
+
+    save.flush()
+    save.flush()
+    XCTAssertEqual(snapshots, [40])
+
+    save.schedule { snapshots.append(41) }
+    save.cancel()
+    save.flush()
+    XCTAssertEqual(snapshots, [40])
+  }
+
+  func testWindowGeometryIsIndependentAndCanRecoverOnAnotherDisplay() throws {
+    let suite = "git-desktop-placement-test-\(UUID().uuidString)"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = GitDesktopWindowSizeStore(defaults: defaults)
+    let secondary = NSRect(x: -1920, y: 0, width: 1920, height: 1050)
+    let preferred = NSRect(x: -1670, y: 160, width: 1000, height: 720)
+    let placement = GitDesktopSavedWindowFrame(
+      frame: preferred, visibleFrame: secondary, displayID: 23,
+      displayUUID: "display-under-test"
+    )
+    store.saveFrame(placement, for: .repository("/first"))
+    store.saveFrame(GitDesktopSavedWindowFrame(
+      frame: NSRect(x: -1500, y: 240, width: 950, height: 680),
+      visibleFrame: secondary, displayID: 23
+    ), for: .mergedWorkspace)
+
+    let reopened = GitDesktopWindowSizeStore(defaults: defaults)
+    let restored = try XCTUnwrap(reopened.savedFrame(for: .repository("/first")))
+    XCTAssertEqual(restored.displayID, 23)
+    XCTAssertEqual(restored.displayUUID, "display-under-test")
+    XCTAssertEqual(restored.restoredFrame(on: secondary), preferred)
+    XCTAssertNil(reopened.savedFrame(for: .repository("/second")))
+    XCTAssertNotEqual(reopened.savedFrame(for: .mergedWorkspace)?.frame, preferred)
+    let primary = NSRect(x: 0, y: 40, width: 960, height: 650)
+    XCTAssertEqual(restored.restoredFrame(on: primary), primary)
+  }
+
+  func testWorkspaceLayoutUpdatesAreMergedAndIsolatedByRepository() throws {
+    let suite = "git-desktop-pane-layout-test-\(UUID().uuidString)"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = GitDesktopWindowSizeStore(defaults: defaults)
+
+    store.saveWorkspaceLayout(["historyGraph": 96, "createPatch.x": -15], for: "/first")
+    store.saveWorkspaceLayout(["historyGraph": 125, "stagedHeight": 160], for: "/first")
+    store.saveWorkspaceLayout(["historyGraph": Double.nan], for: "/first")
+    store.saveWorkspaceLayout(["historyGraph": 88], for: "/second")
+
+    let reopened = GitDesktopWindowSizeStore(defaults: defaults)
+    XCTAssertEqual(reopened.workspaceLayout(for: "/first"), [
+      "historyGraph": 125, "createPatch.x": -15, "stagedHeight": 160
+    ])
+    XCTAssertEqual(reopened.workspaceLayout(for: "/second"), ["historyGraph": 88])
+  }
+
   func testWindowSizeRestoreRejectsInvalidValuesAndStaysVisible() {
     let suiteName = "git-desktop-window-size-invalid-test-\(UUID().uuidString)"
     let defaults = UserDefaults(suiteName: suiteName)!

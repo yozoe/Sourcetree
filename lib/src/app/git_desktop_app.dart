@@ -10,6 +10,7 @@ import 'package:path/path.dart' as path_utils;
 
 import '../git/git.dart';
 import '../presentation/presentation.dart';
+import '../presentation/workspace_layout_memory.dart';
 import 'desktop_window_bridge.dart';
 import 'git_desktop_theme.dart';
 import 'git_askpass_prompt_coordinator.dart';
@@ -19,6 +20,7 @@ import 'repository_session_store.dart';
 import 'repository_trust.dart';
 import 'repository_view_mapper.dart';
 import 'theme_preferences.dart';
+import 'workspace_layout_host.dart';
 
 /// Builds a stable identity for a visible working-tree selection.
 ///
@@ -473,6 +475,19 @@ class _GitDesktopAppState extends ConsumerState<GitDesktopApp> {
       themeMode: themePreferences.mode,
       theme: buildGitDesktopTheme(Brightness.light),
       darkTheme: buildGitDesktopTheme(Brightness.dark),
+      builder: widget.isWorkspaceWindow
+          ? (context, child) => Consumer(
+              child: child,
+              builder: (context, ref, child) => WorkspaceLayoutHost(
+                repositoryPath: ref.watch(
+                  repositorySessionProvider.select(
+                    (state) => state.repository?.commandDirectory,
+                  ),
+                ),
+                child: child!,
+              ),
+            )
+          : null,
       home: widget.isWorkspaceWindow
           ? RepositoryWorkspaceScreen(
               key: ValueKey<String>(
@@ -6853,6 +6868,7 @@ final class _RepositoryDetailsDialogState
 
   @override
   Widget build(BuildContext context) => _ResizableDialogSurface(
+    layoutId: 'repositoryDetails',
     initialSize: const Size(660, 670),
     minimumSize: const Size(520, 420),
     builder: (context, _) {
@@ -7152,10 +7168,12 @@ String _formatBytes(int bytes) {
 
 final class _ResizableDialogSurface extends StatefulWidget {
   const _ResizableDialogSurface({
+    required this.layoutId,
     required this.initialSize,
     required this.minimumSize,
     required this.builder,
   });
+  final String layoutId;
   final Size initialSize;
   final Size minimumSize;
   final Widget Function(BuildContext context, Size size) builder;
@@ -7183,10 +7201,15 @@ final class _ResizableDialogSurfaceState
     );
   }
 
+  /// Resizes from the dragged edge and records the preferred bounds.
+  /// 中文：沿拖动边缘调整弹窗，并保存其偏好尺寸及偏移。
   void _resize(_DialogResizeEdge edge, Offset delta) {
     const inset = 20.0;
     final viewport = MediaQuery.sizeOf(context);
-    final currentSize = _fitSize(_size, viewport);
+    final memory = WorkspaceLayoutMemory.of(context);
+    final id = widget.layoutId;
+    final currentSize = _fitSize(_preferredSize(memory), viewport);
+    final currentOffset = _preferredOffset(memory);
     final maximumWidth = (viewport.width - inset * 2)
         .clamp(0.0, 1400.0)
         .toDouble();
@@ -7212,7 +7235,7 @@ final class _ResizableDialogSurfaceState
     final widthChange = nextWidth - currentSize.width;
     final heightChange = nextHeight - currentSize.height;
     final requestedOffset =
-        _offset +
+        currentOffset +
         Offset(
           edge.hasLeft ? -widthChange / 2 : widthChange / 2,
           edge.hasTop ? -heightChange / 2 : heightChange / 2,
@@ -7225,24 +7248,55 @@ final class _ResizableDialogSurfaceState
       requestedOffset.dx.clamp(-horizontalLimit, horizontalLimit).toDouble(),
       requestedOffset.dy.clamp(-verticalLimit, verticalLimit).toDouble(),
     );
+    memory?.record({
+      if (resizeHorizontally) ...{
+        '$id.width': nextWidth,
+        '$id.x': nextOffset.dx,
+      },
+      if (resizeVertically) ...{
+        '$id.height': nextHeight,
+        '$id.y': nextOffset.dy,
+      },
+    });
     setState(() {
       _size = Size(nextWidth, nextHeight);
       _offset = nextOffset;
     });
   }
 
+  /// Reads the saved preferred dialog size before viewport constraints.
+  /// 中文：读取尚未应用视口约束的弹窗尺寸。
+  Size _preferredSize(WorkspaceLayoutMemory? memory) => Size(
+    memory?['${widget.layoutId}.width'] ?? _size.width,
+    memory?['${widget.layoutId}.height'] ?? _size.height,
+  );
+
+  /// Reads the saved offset from the center of the dialog's viewport.
+  /// 中文：读取弹窗相对视口中心的已保存偏移。
+  Offset _preferredOffset(WorkspaceLayoutMemory? memory) => Offset(
+    memory?['${widget.layoutId}.x'] ?? _offset.dx,
+    memory?['${widget.layoutId}.y'] ?? _offset.dy,
+  );
+
+  /// Builds the dialog within the current viewport using its remembered bounds.
+  /// 中文：按已保存的位置和尺寸构建弹窗，并保持在当前视口内。
   @override
   Widget build(BuildContext context) {
     const inset = 20.0;
     final viewport = MediaQuery.sizeOf(context);
-    final size = _fitSize(_size, viewport);
+    final memory = WorkspaceLayoutMemory.of(context);
+    final size = _fitSize(_preferredSize(memory), viewport);
+    final preferredOffset = _preferredOffset(memory);
+    final content = Builder(
+      builder: (context) => widget.builder(context, size),
+    );
     final horizontalLimit = ((viewport.width - inset * 2 - size.width) / 2)
         .clamp(0.0, double.infinity);
     final verticalLimit = ((viewport.height - inset * 2 - size.height) / 2)
         .clamp(0.0, double.infinity);
     final offset = Offset(
-      _offset.dx.clamp(-horizontalLimit, horizontalLimit).toDouble(),
-      _offset.dy.clamp(-verticalLimit, verticalLimit).toDouble(),
+      preferredOffset.dx.clamp(-horizontalLimit, horizontalLimit).toDouble(),
+      preferredOffset.dy.clamp(-verticalLimit, verticalLimit).toDouble(),
     );
     return Transform.translate(
       // Translate the complete dialog, including its Material surface. Moving
@@ -7256,7 +7310,9 @@ final class _ResizableDialogSurfaceState
           child: Stack(
             clipBehavior: Clip.none,
             children: [
-              Positioned.fill(child: widget.builder(context, size)),
+              Positioned.fill(
+                child: memory?.forDialog(widget.layoutId, content) ?? content,
+              ),
               for (final edge in _DialogResizeEdge.values)
                 _DialogResizeHandle(
                   edge: edge,
@@ -7459,6 +7515,7 @@ final class _PatchCreateDialogState extends State<_PatchCreateDialog> {
 
   @override
   Widget build(BuildContext context) => _ResizableDialogSurface(
+    layoutId: 'createPatch',
     initialSize: const Size(1320, 820),
     minimumSize: const Size(760, 540),
     builder: (context, _) => Column(
@@ -7647,6 +7704,7 @@ final class _PatchApplyDialogState extends State<_PatchApplyDialog> {
 
   @override
   Widget build(BuildContext context) => _ResizableDialogSurface(
+    layoutId: 'patchFile',
     initialSize: const Size(760, 500),
     minimumSize: const Size(560, 360),
     builder: (context, _) => Column(

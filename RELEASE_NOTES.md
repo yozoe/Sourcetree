@@ -4,6 +4,20 @@
 
 ## Unreleased
 
+- 窗口移动和分隔线拖动暂停后才保存布局，减少连续拖动时的卡顿。关闭或退出时保存最后一次调整。
+  Batch layout saves after window and divider drags pause, and retain the final adjustment on close or quit.
+
+- 重启后恢复仓库首页、各仓库独立窗口与合并标签组的大小、位置和显示器，并记住标签总览位置。原显示器断开时窗口会移到当前主屏可见区域。
+  Restore window size, placement, and display for the repository browser, individual workspaces, and the merged group. The tab overview also remembers its position.
+- 工作区的分栏、历史列宽、文件与 Diff 分隔线、暂存区高度，以及仓库详情和补丁弹窗布局现在按仓库记忆。
+  Remember pane sizes, history columns, file/Diff splits, staging height, and resizable dialog layouts per repository.
+
+- 左侧分支列表的领先和落后计数现在共用一个随浅色或深色主题变化的圆角标签背景。
+  Ahead and behind counts in the branch sidebar now share a rounded badge in both themes.
+
+- 修复当前分支 HEAD 不在历史首行时，顶部未提交更改节点下方的图线断层；连接沿最左车道延续到实际 HEAD，HEAD 不可见时不绘制悬空连接。
+  Fix the workspace graph connection when the current branch HEAD appears below the first history row; connect only to a visible HEAD.
+
 - 发布校验范围：AskPass helper/broker 现在随应用同时编译为 arm64 与 x86_64；Release 构建不注入
   `get-task-allow`，并通过嵌套代码签名完整性检查。本项目当前只验证本机 ad-hoc 构建，不进行外部发布签名。
 

@@ -21,7 +21,81 @@ final class DesktopWindowBridge {
   _repositoryDirectoriesDroppedHandler;
   static void Function(bool isActive)? _repositoryDirectoryDragStateHandler;
   static FutureOr<void> Function()? _prepareToCloseHandler;
+  static final _workspaceLayoutWrites = <Future<void>>{};
+  static final _queuedLayoutChanges = <String, Map<String, double>>{};
+  static Timer? _layoutSaveTimer;
   static FutureOr<void> Function(String action)? _workspaceActionHandler;
+
+  /// Reads the dimensions saved for the repository owned by this window.
+  /// 中文：读取当前原生窗口所拥有仓库的布局尺寸。
+  static Future<Map<String, double>> readWorkspaceLayout(
+    String repositoryPath,
+  ) async {
+    try {
+      final values = await _channel.invokeMapMethod<String, num>(
+        'readWorkspaceLayout',
+        {'repositoryPath': repositoryPath},
+      );
+      return {
+        for (final entry in (values ?? const <String, num>{}).entries)
+          if (entry.value.isFinite) entry.key: entry.value.toDouble(),
+      };
+    } on MissingPluginException {
+      return {};
+    } on PlatformException {
+      return {};
+    }
+  }
+
+  /// Batches drag updates, keeping only the latest value for each dimension.
+  /// 中文：合并拖动更新，每个尺寸只保留最近一次调整后的值。
+  static void queueWorkspaceLayoutSave(
+    String repositoryPath,
+    Map<String, double> changes,
+  ) {
+    _queuedLayoutChanges.putIfAbsent(repositoryPath, () => {}).addAll(changes);
+    _layoutSaveTimer?.cancel();
+    _layoutSaveTimer = Timer(const Duration(milliseconds: 180), () {
+      unawaited(_flushWorkspaceLayoutSaves());
+    });
+  }
+
+  /// Sends queued dimensions and waits for native acknowledgements.
+  /// 中文：发送待保存尺寸并等待原生窗口确认。
+  static Future<void> _flushWorkspaceLayoutSaves() async {
+    _layoutSaveTimer?.cancel();
+    _layoutSaveTimer = null;
+    final queued = Map.of(_queuedLayoutChanges);
+    _queuedLayoutChanges.clear();
+    for (final entry in queued.entries) {
+      unawaited(_saveWorkspaceLayout(entry.key, entry.value));
+    }
+    await Future.wait([
+      for (final write in _workspaceLayoutWrites) write.catchError((_) {}),
+    ]);
+  }
+
+  /// Saves one group of changes through the owning macOS window.
+  /// 中文：通过所属 macOS 窗口保存本次布局变更。
+  static Future<void> _saveWorkspaceLayout(
+    String repositoryPath,
+    Map<String, double> changes,
+  ) async {
+    final write = _channel.invokeMethod<void>('saveWorkspaceLayout', {
+      'repositoryPath': repositoryPath,
+      'changes': changes,
+    });
+    _workspaceLayoutWrites.add(write);
+    try {
+      await write;
+    } on MissingPluginException {
+      // An embedded view can still retain its sizes for the session.
+    } on PlatformException {
+      // Keep the live layout when the native host is closing.
+    } finally {
+      _workspaceLayoutWrites.remove(write);
+    }
+  }
 
   /// Opens a dedicated repository workspace window.
   ///
@@ -285,8 +359,14 @@ final class DesktopWindowBridge {
         await handler(repositoryPath);
         return;
       case 'prepareToClose':
-        final handler = _prepareToCloseHandler;
-        if (handler != null) await handler();
+        final saves = _flushWorkspaceLayoutSaves();
+        try {
+          final handler = _prepareToCloseHandler;
+          if (handler != null) await handler();
+        } finally {
+          await saves;
+          await _flushWorkspaceLayoutSaves();
+        }
         return;
       case 'workspaceAction':
         final action = call.arguments is Map
