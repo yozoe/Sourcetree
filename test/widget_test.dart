@@ -1366,7 +1366,7 @@ void main() {
       tester
           .widget<Icon>(find.byKey(const ValueKey<String>('ref-nav-icon:HEAD')))
           .color,
-      const Color(0xFFF28C00),
+      GitDesktopColors.light.warning,
     );
     expect(
       find.byKey(
@@ -1380,7 +1380,7 @@ void main() {
             find.byKey(const ValueKey<String>('ref-nav-icon:refs/heads/main')),
           )
           .color,
-      const Color(0xFF0B6FCB),
+      GitDesktopColors.light.lane1,
     );
     expect(
       find.byKey(const ValueKey<String>('ref-nav-icon:refs/heads/release')),
@@ -1838,11 +1838,11 @@ void main() {
     );
     expect(
       ((mainDecoration.border! as Border).top).color,
-      const Color(0xFF0B6FCB),
+      GitDesktopColors.light.lane1,
     );
     expect(
       ((conflictDecoration.border! as Border).top).color,
-      const Color(0xFFF28C00),
+      GitDesktopColors.light.lane2,
     );
     expect(find.text('超前3个版本'), findsOneWidget);
     expect(tester.getSize(conflictRef).width, greaterThan(100));
@@ -1967,11 +1967,11 @@ void main() {
       return (decoration.border! as Border).top.color;
     }
 
-    expect(borderColor('main'), const Color(0xFF0B6FCB));
-    expect(borderColor('demo/graph-ui'), const Color(0xFFF28C00));
-    expect(borderColor('demo/graph-docs'), const Color(0xFFD8452A));
-    expect(borderColor('demo/graph-foundation'), const Color(0xFF2FA86F));
-    expect(borderColor('demo/graph-api'), const Color(0xFF6254B8));
+    expect(borderColor('main'), GitDesktopColors.light.lane1);
+    expect(borderColor('demo/graph-ui'), GitDesktopColors.light.lane2);
+    expect(borderColor('demo/graph-docs'), GitDesktopColors.light.lane3);
+    expect(borderColor('demo/graph-foundation'), GitDesktopColors.light.lane4);
+    expect(borderColor('demo/graph-api'), GitDesktopColors.light.lane5);
   });
 
   testWidgets('keeps loaded history visible when the current tip is absent', (

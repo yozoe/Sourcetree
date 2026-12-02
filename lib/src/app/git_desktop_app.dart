@@ -5723,7 +5723,7 @@ final class _RepositoryCheckoutDialogState
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   border: Border.all(color: theme.colorScheme.outlineVariant),
-                  borderRadius: BorderRadius.circular(6),
+                  borderRadius: BorderRadius.circular(GitDesktopRadius.sm),
                 ),
                 child: rows.isEmpty
                     ? const Center(child: Text('没有匹配的检出目标。'))
@@ -6493,7 +6493,6 @@ final class _FileHistoryDiff extends StatelessWidget {
   /// 中文：构建可横向滚动、可选择且只读的 Unified Diff。
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
     final lines = text.split('\n');
     return SingleChildScrollView(
       padding: const EdgeInsets.all(12),
@@ -6509,8 +6508,11 @@ final class _FileHistoryDiff extends StatelessWidget {
                     fontFamily: 'monospace',
                     fontSize: 12,
                     height: 1.45,
-                    color: _diffLineColor(colors, line),
-                    backgroundColor: _diffLineBackground(colors, line),
+                    color: _diffLineColor(GitDesktopColors.of(context), line),
+                    backgroundColor: _diffLineBackground(
+                      GitDesktopColors.of(context),
+                      line,
+                    ),
                   ),
                 ),
             ],
@@ -6520,37 +6522,31 @@ final class _FileHistoryDiff extends StatelessWidget {
     );
   }
 
-  /// Returns the foreground color for one unified-diff line.
+  /// Returns the foreground color for one unified-diff line, using the
+  /// design-system Git status tokens for added and removed lines.
   ///
-  /// 中文：根据 Unified Diff 行类型返回对应的前景色。
-  Color _diffLineColor(ColorScheme colors, String line) => switch (line) {
-    _ when line.startsWith('+') && !line.startsWith('+++') =>
-      colors.brightness == Brightness.dark
-          ? const Color(0xff91d5a5)
-          : const Color(0xff166534),
-    _ when line.startsWith('-') && !line.startsWith('---') =>
-      colors.brightness == Brightness.dark
-          ? const Color(0xffffadad)
-          : const Color(0xffb42318),
-    _ when line.startsWith('@@') => colors.primary,
+  /// 中文：根据 Unified Diff 行类型返回前景色；新增与删除行使用设计规范的
+  /// Git 状态色 token。
+  Color _diffLineColor(GitDesktopColors tokens, String line) => switch (line) {
+    _ when line.startsWith('+') && !line.startsWith('+++') => tokens.gitAdded,
+    _ when line.startsWith('-') && !line.startsWith('---') => tokens.gitDeleted,
+    _ when line.startsWith('@@') => tokens.accentText,
     _ when line.startsWith('diff --git') || line.startsWith('index ') =>
-      colors.onSurfaceVariant,
-    _ => colors.onSurface,
+      tokens.textMuted,
+    _ => tokens.text,
   };
 
-  /// Returns an optional background highlight for one unified-diff line.
+  /// Returns an optional background highlight for one unified-diff line from
+  /// the design-system diff tokens.
   ///
-  /// 中文：根据 Unified Diff 行类型返回可选的背景高亮色。
-  Color? _diffLineBackground(ColorScheme colors, String line) => switch (line) {
-    _ when line.startsWith('+') && !line.startsWith('+++') =>
-      colors.brightness == Brightness.dark
-          ? const Color(0xff153b27)
-          : const Color(0xffdcfce7),
-    _ when line.startsWith('-') && !line.startsWith('---') =>
-      colors.brightness == Brightness.dark
-          ? const Color(0xff4a2023)
-          : const Color(0xffffe4e6),
-    _ when line.startsWith('@@') => colors.primaryContainer,
+  /// 中文：根据 Unified Diff 行类型，从设计规范的 Diff token 返回可选背景色。
+  Color? _diffLineBackground(
+    GitDesktopColors tokens,
+    String line,
+  ) => switch (line) {
+    _ when line.startsWith('+') && !line.startsWith('+++') => tokens.diffAddBg,
+    _ when line.startsWith('-') && !line.startsWith('---') => tokens.diffDelBg,
+    _ when line.startsWith('@@') => tokens.diffHunkBg,
     _ => null,
   };
 }
@@ -7001,7 +6997,7 @@ final class _RepositoryTrustControl extends StatelessWidget {
     return DecoratedBox(
       decoration: BoxDecoration(
         border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
-        borderRadius: BorderRadius.circular(8),
+        borderRadius: BorderRadius.circular(GitDesktopRadius.md),
       ),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -7805,13 +7801,24 @@ final class _PatchApplyDialogState extends State<_PatchApplyDialog> {
   );
 }
 
+/// 中文：创建弹窗标题区，使用设计规范的 title 字号（15/20，600），不加底色。
+/// English: Builds a dialog title area in the design-system `title` style
+/// (15/20, 600) without a tinted band.
 Widget _dialogTitle(String title) => Container(
   width: double.infinity,
-  padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-  color: Colors.black12,
+  padding: const EdgeInsets.fromLTRB(
+    GitDesktopSpace.s24,
+    GitDesktopSpace.s24,
+    GitDesktopSpace.s24,
+    GitDesktopSpace.s8,
+  ),
   child: Text(
     title,
-    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+    style: const TextStyle(
+      fontSize: 15,
+      height: 20 / 15,
+      fontWeight: FontWeight.w600,
+    ),
   ),
 );
 Widget _dialogActions(
@@ -8039,7 +8046,7 @@ class _CreateStashDialogState extends State<_CreateStashDialog> {
                 padding: const EdgeInsets.only(left: 42),
                 child: InkWell(
                   onTap: () => setState(() => _keepIndex = !_keepIndex),
-                  borderRadius: BorderRadius.circular(4),
+                  borderRadius: BorderRadius.circular(GitDesktopRadius.xs),
                   child: Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -8504,13 +8511,13 @@ class _BranchManagerDialogState extends State<_BranchManagerDialog> {
     return InkWell(
       key: ValueKey<String>('branch-manager-tab-$action'),
       onTap: () => setState(() => _action = action),
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: BorderRadius.circular(GitDesktopRadius.md),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 160),
         padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
         decoration: BoxDecoration(
           color: selected ? accent.withValues(alpha: .10) : Colors.transparent,
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(GitDesktopRadius.md),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -8555,7 +8562,7 @@ class _BranchManagerDialogState extends State<_BranchManagerDialog> {
         _useSpecifiedCommit = specified;
         if (!specified) _selectedCommitId = null;
       }),
-      borderRadius: BorderRadius.circular(6),
+      borderRadius: BorderRadius.circular(GitDesktopRadius.sm),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 2),
         child: Row(
@@ -8664,7 +8671,7 @@ class _BranchManagerDialogState extends State<_BranchManagerDialog> {
               border: Border.all(
                 color: Theme.of(context).colorScheme.outlineVariant,
               ),
-              borderRadius: BorderRadius.circular(6),
+              borderRadius: BorderRadius.circular(GitDesktopRadius.sm),
             ),
             child: Column(
               children: [
@@ -8811,7 +8818,9 @@ class _BranchManagerDialogState extends State<_BranchManagerDialog> {
     return Dialog(
       key: const ValueKey<String>('branch-manager-dialog'),
       insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(GitDesktopRadius.lg),
+      ),
       clipBehavior: Clip.antiAlias,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 500, maxHeight: 540),
@@ -9025,14 +9034,14 @@ class _TagDialogState extends State<_TagDialog> {
     final selected = _mode == mode;
     return InkWell(
       key: ValueKey<String>('tag-dialog-tab-$mode'),
-      borderRadius: BorderRadius.circular(8),
+      borderRadius: BorderRadius.circular(GitDesktopRadius.md),
       onTap: () => setState(() => _mode = mode),
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 160),
         padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
         decoration: BoxDecoration(
           color: selected ? color.withValues(alpha: .10) : Colors.transparent,
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(GitDesktopRadius.md),
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -9056,7 +9065,7 @@ class _TagDialogState extends State<_TagDialog> {
     final selected = _useSpecifiedCommit == specified;
     return InkWell(
       onTap: () => setState(() => _useSpecifiedCommit = specified),
-      borderRadius: BorderRadius.circular(6),
+      borderRadius: BorderRadius.circular(GitDesktopRadius.sm),
       child: Padding(
         padding: const EdgeInsets.symmetric(vertical: 2),
         child: Row(
@@ -9298,7 +9307,9 @@ class _TagDialogState extends State<_TagDialog> {
     return Dialog(
       key: const ValueKey<String>('tag-dialog'),
       insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(GitDesktopRadius.lg),
+      ),
       clipBehavior: Clip.antiAlias,
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 490, maxHeight: 545),
@@ -9460,7 +9471,9 @@ class _FetchDialogState extends State<_FetchDialog> {
   Widget build(BuildContext context) {
     return Dialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(GitDesktopRadius.lg),
+      ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 480),
         child: Padding(
@@ -9757,7 +9770,9 @@ class _PushDialogState extends State<_PushDialog> {
     final canSubmit = _selectedBranches.isNotEmpty || _pushTags;
     return Dialog(
       insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(GitDesktopRadius.lg),
+      ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 640, maxHeight: 500),
         child: Padding(
@@ -9831,7 +9846,7 @@ class _PushDialogState extends State<_PushDialog> {
                 height: 184,
                 decoration: BoxDecoration(
                   border: Border.all(color: colors.outlineVariant),
-                  borderRadius: BorderRadius.circular(6),
+                  borderRadius: BorderRadius.circular(GitDesktopRadius.sm),
                 ),
                 child: Column(
                   children: [
@@ -10443,7 +10458,7 @@ class _CommitDialogState extends ConsumerState<_CommitDialog> {
                     border: Border.all(
                       color: Theme.of(context).colorScheme.outlineVariant,
                     ),
-                    borderRadius: BorderRadius.circular(4),
+                    borderRadius: BorderRadius.circular(GitDesktopRadius.xs),
                   ),
                   child: (hasFixedScope ? fixedScopeChanges : changes).isEmpty
                       ? const Center(child: Text('工作区没有待提交的改动。'))
@@ -10778,7 +10793,7 @@ class _PullDialogState extends State<_PullDialog> {
                 border: Border.all(
                   color: theme.colorScheme.outlineVariant.withAlpha(110),
                 ),
-                borderRadius: BorderRadius.circular(7),
+                borderRadius: BorderRadius.circular(GitDesktopRadius.sm),
               ),
               padding: const EdgeInsets.symmetric(vertical: 7),
               child: Column(
@@ -10859,7 +10874,7 @@ class _PullSelect<T> extends StatelessWidget {
     return DecoratedBox(
       decoration: BoxDecoration(
         border: Border.all(color: Theme.of(context).colorScheme.outline),
-        borderRadius: BorderRadius.circular(5),
+        borderRadius: BorderRadius.circular(GitDesktopRadius.sm),
       ),
       child: DropdownButtonHideUnderline(
         child: DropdownButton<T>(

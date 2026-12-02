@@ -69,6 +69,10 @@ flutter build macos --debug
 - 视觉上使用紧凑但可读的间距、明确的层级、克制的中性色表面、Git 状态色和单一强调色；
   同时完整支持浅色/深色主题、系统字体、文字缩放和键盘焦点。不得引入 Codex 专属的文案、
   图标、导航结构或交互暗示。
+- 界面颜色、间距、圆角和尺寸必须使用 `lib/src/presentation/design_tokens.dart` 中的设计 token
+  （`GitDesktopColors.of(context)`、`GitDesktopSpace`、`GitDesktopRadius`、`GitDesktopSize`），
+  不在组件中写死十六进制颜色或零散圆角；新增 token 时同步更新 `docs/DESIGN_SYSTEM.md`，并保证
+  文字在浅色和深色主题下对比度不低于 4.5:1。
 - 继续遵守本项目的 macOS 单进程多窗口模型：首页与单仓库工作区各自独立窗口，同一路径不
   重复创建窗口，关闭窗口释放自身资源而不影响其他仓库。
 - Git CLI 和仓库状态是唯一事实来源；界面显示、缓存、进度和本地偏好都不能伪造或覆盖 Git

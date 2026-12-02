@@ -5,6 +5,7 @@ import 'package:flutter/gestures.dart' show kPrimaryButton;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'design_tokens.dart';
 import 'models/repository_overview_view_data.dart';
 import 'workspace_layout_memory.dart';
 
@@ -964,7 +965,7 @@ class _BranchChip extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
           decoration: BoxDecoration(
             color: colors.secondaryContainer,
-            borderRadius: BorderRadius.circular(7),
+            borderRadius: BorderRadius.circular(GitDesktopRadius.sm),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
@@ -1211,9 +1212,11 @@ class _RefsNavigation extends StatelessWidget {
     final localBranchNodes = _buildLocalBranchTree(
       sections[RepositoryRefKind.localBranch]!,
     );
+    final GitDesktopColors tokens = GitDesktopColors.of(context);
     final remoteTiles = _buildRemoteTiles(
       sections[RepositoryRefKind.remote]!,
       sections[RepositoryRefKind.remoteBranch]!,
+      tokens,
     );
 
     return Material(
@@ -1245,10 +1248,10 @@ class _RefsNavigation extends StatelessWidget {
                     : sections[kind]!.length,
                 itemBuilder: (BuildContext context, int index) =>
                     kind == RepositoryRefKind.localBranch
-                    ? _buildLocalBranchTile(localBranchNodes[index])
+                    ? _buildLocalBranchTile(localBranchNodes[index], tokens)
                     : kind == RepositoryRefKind.remote
                     ? remoteTiles[index]
-                    : _buildRefTile(sections[kind]![index]),
+                    : _buildRefTile(sections[kind]![index], tokens: tokens),
               ),
             ],
           if (sections[RepositoryRefKind.stash]!.isNotEmpty)
@@ -1256,6 +1259,7 @@ class _RefsNavigation extends StatelessWidget {
               itemCount: sections[RepositoryRefKind.stash]!.length,
               itemBuilder: (BuildContext context, int index) => _buildRefTile(
                 sections[RepositoryRefKind.stash]![index],
+                tokens: tokens,
                 indent:
                     sections[RepositoryRefKind.stash]![index].stashReference ==
                         null
@@ -1280,15 +1284,23 @@ class _RefsNavigation extends StatelessWidget {
   /// 中文：按需构建本地分支分区的顶层行；滚动到该行时才创建 Widget。
   /// English: Builds a top-level local-branch row on demand when sliver
   /// layout requests it.
-  Widget _buildLocalBranchTile(_RefNavigationTreeNode node) {
+  Widget _buildLocalBranchTile(
+    _RefNavigationTreeNode node,
+    GitDesktopColors tokens,
+  ) {
     if (node.children.isEmpty) {
-      return _buildRefTile(node.reference!, label: node.label, showIcon: false);
+      return _buildRefTile(
+        node.reference!,
+        tokens: tokens,
+        label: node.label,
+        showIcon: false,
+      );
     }
     return _RefDirectoryTile(
       key: ValueKey<String>('ref-directory:${node.path}'),
       node: node,
       depth: 0,
-      colorFor: (ref) => _refGraphColor(repository, ref),
+      colorFor: (ref) => _refGraphColor(repository, ref, tokens),
       isSelected: _isReferenceSelected,
       onSelected: onSelected,
       onActivated: onActivated,
@@ -1303,6 +1315,7 @@ class _RefsNavigation extends StatelessWidget {
   List<Widget> _buildRemoteTiles(
     List<RepositoryRefViewData> remotes,
     List<RepositoryRefViewData> remoteBranches,
+    GitDesktopColors tokens,
   ) {
     return [
       for (final remote in remotes)
@@ -1331,6 +1344,7 @@ class _RefsNavigation extends StatelessWidget {
                 ..sort((a, b) => a.label.compareTo(b.label)),
           childBuilder: (branch) => _buildRefTile(
             branch,
+            tokens: tokens,
             label: branch.label.substring(remote.label.length + 1),
             indent: 1,
             showIcon: false,
@@ -1345,6 +1359,7 @@ class _RefsNavigation extends StatelessWidget {
   /// and context-menu behavior.
   _RefTile _buildRefTile(
     RepositoryRefViewData ref, {
+    required GitDesktopColors tokens,
     String? label,
     int indent = 0,
     bool showIcon = true,
@@ -1361,7 +1376,7 @@ class _RefsNavigation extends StatelessWidget {
       label: label,
       indent: indent,
       showIcon: showIcon,
-      graphColor: _refGraphColor(repository, ref),
+      graphColor: _refGraphColor(repository, ref, tokens),
       isSelected: _isReferenceSelected(ref),
       onPointerDown: selectionCallback,
       onTap: ref.kind == RepositoryRefKind.stash ? null : selectionCallback,
@@ -1684,17 +1699,20 @@ IconData _refKindIcon(RepositoryRefKind kind) {
   };
 }
 
-/// 中文：返回左侧引用图标复用的提交图车道颜色；非分支引用保持主题中性色。
+/// 中文：返回左侧引用图标复用的提交图车道颜色；游离 HEAD 使用警告色，
+/// 远端分支使用远端引用色，其他非分支引用保持主题中性色。
 ///
-/// English: Returns the commit-graph lane color reused by a sidebar ref icon;
-/// non-branch refs keep the theme's neutral color.
+/// English: Returns the commit-graph lane color reused by a sidebar ref icon.
+/// A detached HEAD uses the warning color, remote branches the remote-ref
+/// color, and other non-branch refs keep the theme's neutral color.
 Color? _refGraphColor(
   RepositoryViewData repository,
   RepositoryRefViewData ref,
+  GitDesktopColors tokens,
 ) {
-  if (ref.id == 'HEAD' || ref.kind == RepositoryRefKind.remoteBranch) {
-    return _graphBaseOrange;
-  }
+  if (ref.id == 'HEAD') return tokens.warning;
+  if (ref.kind == RepositoryRefKind.remoteBranch) return tokens.refRemoteFg;
+  final List<Color> lanes = tokens.lanes;
   CommitViewData? commit;
   for (final candidate in repository.commits) {
     if (candidate.refs.contains(ref.label)) {
@@ -1703,7 +1721,7 @@ Color? _refGraphColor(
     }
   }
   if (commit != null) {
-    return _graphPalette[commit.graph.colorIndex.abs() % _graphPalette.length];
+    return lanes[commit.graph.colorIndex.abs() % lanes.length];
   }
   if (ref.kind == RepositoryRefKind.localBranch) {
     final localBranches = repository.refs
@@ -1717,12 +1735,12 @@ Color? _refGraphColor(
         ref.label == repository.primaryLocalBranch ||
         (repository.primaryLocalBranch == null &&
             ref.label == repository.currentBranch);
-    if (isPrimary) return _graphPrimaryBlue;
+    if (isPrimary) return lanes.first;
     final index = localBranches.indexWhere(
       (candidate) => candidate.id == ref.id,
     );
     if (index >= 0) {
-      return _graphPalette[(index + 1) % _graphPalette.length];
+      return lanes[(index + 1) % lanes.length];
     }
   }
   return null;
@@ -2234,7 +2252,9 @@ class _RefTile extends StatelessWidget {
                             ),
                             decoration: BoxDecoration(
                               color: colors.surfaceContainerHighest,
-                              borderRadius: BorderRadius.circular(4),
+                              borderRadius: BorderRadius.circular(
+                                GitDesktopRadius.xs,
+                              ),
                             ),
                             child: Padding(
                               padding: const EdgeInsets.symmetric(
@@ -3398,7 +3418,7 @@ class _CommitRow extends StatelessWidget {
                         key: const ValueKey<String>('commit-graph-canvas'),
                         painter: _CommitGraphPainter(
                           graph: commit.graph,
-                          colors: _graphColors(colors),
+                          colors: GitDesktopColors.of(context).lanes,
                           workspaceRailColor: colors.onSurfaceVariant,
                           backgroundColor: commit.isSelected
                               ? colors.secondaryContainer
@@ -3422,10 +3442,10 @@ class _CommitRow extends StatelessWidget {
                               child: _RefLabel(
                                 label: ref.label,
                                 kind: _commitRefKind(ref),
-                                graphColor:
-                                    _graphPalette[commit.graph.colorIndex
-                                            .abs() %
-                                        _graphPalette.length],
+                                graphColor: _laneColor(
+                                  GitDesktopColors.of(context),
+                                  commit.graph.colorIndex,
+                                ),
                               ),
                             ),
                           ),
@@ -3781,7 +3801,7 @@ class _CommitGraphPainter extends CustomPainter {
         Offset(_laneX(graph.lane), centerY),
         5.5,
         Paint()
-          ..color = const Color(0xFFFFFFFF).withValues(alpha: .9)
+          ..color = backgroundColor.withValues(alpha: .9)
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.2,
       );
@@ -3896,26 +3916,12 @@ Color _historyBackground(ColorScheme colors) => colors.surface;
 /// list.
 Color _graphBackground(ColorScheme colors) => _historyBackground(colors);
 
-/// 中文：返回用于区分提交图车道的固定高对比度颜色序列。
+/// 中文：按提交图颜色索引返回设计规范中的车道颜色，超过八条时循环复用。
 ///
-/// English: Returns the fixed, high-contrast color sequence used to
-/// distinguish commit-graph lanes.
-const Color _graphPrimaryBlue = Color(0xFF0B6FCB);
-const Color _graphBranchRed = Color(0xFFD8452A);
-const Color _graphBaseOrange = Color(0xFFF28C00);
-
-const List<Color> _graphPalette = [
-  _graphPrimaryBlue,
-  _graphBaseOrange,
-  _graphBranchRed,
-  Color(0xFF2FA86F),
-  Color(0xFF6254B8),
-  Color(0xFF00A0BE),
-  Color(0xFF6F7B80),
-  Color(0xFF9A7800),
-];
-
-List<Color> _graphColors(ColorScheme colors) => _graphPalette;
+/// English: Returns the design-system lane color for a commit-graph color
+/// index, cycling once the eight lanes are used.
+Color _laneColor(GitDesktopColors tokens, int colorIndex) =>
+    tokens.lanes[colorIndex.abs() % tokens.lanes.length];
 
 enum _CommitRefKind { primaryLocalBranch, localBranch, remoteBranch, tag, head }
 
@@ -3931,15 +3937,16 @@ class _RefLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ColorScheme colors = Theme.of(context).colorScheme;
+    final GitDesktopColors tokens = GitDesktopColors.of(context);
     final bool dark = colors.brightness == Brightness.dark;
     final localColor =
         graphColor ??
         (kind == _CommitRefKind.primaryLocalBranch
-            ? _graphPrimaryBlue
-            : _graphBranchRed);
+            ? tokens.lane1
+            : tokens.lane3);
     final localForeground = dark
-        ? Color.alphaBlend(Colors.white.withValues(alpha: .42), localColor)
-        : localColor;
+        ? Color.alphaBlend(tokens.text.withValues(alpha: .42), localColor)
+        : Color.alphaBlend(tokens.text.withValues(alpha: .25), localColor);
     final (
       Color background,
       Color foreground,
@@ -3949,7 +3956,7 @@ class _RefLabel extends StatelessWidget {
       _CommitRefKind.primaryLocalBranch => (
         Color.alphaBlend(
           localColor.withValues(alpha: dark ? .34 : .16),
-          colors.surface,
+          tokens.bgPanel,
         ),
         localForeground,
         localColor,
@@ -3958,37 +3965,28 @@ class _RefLabel extends StatelessWidget {
       _CommitRefKind.localBranch => (
         Color.alphaBlend(
           localColor.withValues(alpha: dark ? .32 : .15),
-          colors.surface,
+          tokens.bgPanel,
         ),
         localForeground,
         localColor,
         Icons.call_split,
       ),
       _CommitRefKind.remoteBranch => (
-        Color.alphaBlend(
-          _graphBaseOrange.withValues(alpha: dark ? .25 : .13),
-          colors.surface,
-        ),
-        dark ? const Color(0xFFFFC26E) : const Color(0xFF9A5700),
-        _graphBaseOrange,
+        tokens.refRemoteBg,
+        tokens.refRemoteFg,
+        tokens.refRemoteFg,
         Icons.cloud_outlined,
       ),
       _CommitRefKind.tag => (
-        Color.alphaBlend(
-          _graphBaseOrange.withValues(alpha: dark ? .20 : .10),
-          colors.surface,
-        ),
-        dark ? const Color(0xFFFFC26E) : const Color(0xFF9A5700),
-        _graphBaseOrange,
+        tokens.refTagBg,
+        tokens.refTagFg,
+        tokens.refTagFg,
         Icons.sell_outlined,
       ),
       _CommitRefKind.head => (
-        Color.alphaBlend(
-          _graphBaseOrange.withValues(alpha: dark ? .25 : .13),
-          colors.surface,
-        ),
-        dark ? const Color(0xFFFFC26E) : const Color(0xFF9A5700),
-        _graphBaseOrange,
+        tokens.warningSoft,
+        tokens.warning,
+        tokens.warning,
         Icons.sell_outlined,
       ),
     };
@@ -3998,7 +3996,7 @@ class _RefLabel extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
       decoration: BoxDecoration(
         color: background,
-        borderRadius: BorderRadius.circular(3),
+        borderRadius: BorderRadius.circular(GitDesktopRadius.xs),
         border: Border.all(color: border),
       ),
       child: Row(
@@ -4029,22 +4027,22 @@ class _AheadLabel extends StatelessWidget {
 
   final int count;
 
-  /// 中文：显示与主分支蓝色车道对应的领先提交数标签。
-  /// English: Shows the ahead count using the primary branch lane color.
+  /// 中文：以设计规范强调色显示当前分支领先的提交数标签。
+  /// English: Shows the ahead count on the design-system accent color.
   @override
   Widget build(BuildContext context) {
     return Container(
       key: const ValueKey<String>('commit-ahead-label'),
       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
       decoration: BoxDecoration(
-        color: _graphPrimaryBlue,
-        borderRadius: BorderRadius.circular(3),
+        color: GitDesktopColors.of(context).accent,
+        borderRadius: BorderRadius.circular(GitDesktopRadius.xs),
       ),
       child: Text(
         '超前$count个版本',
         maxLines: 1,
         style: Theme.of(context).textTheme.labelSmall?.copyWith(
-          color: Colors.white,
+          color: GitDesktopColors.of(context).textOnAccent,
           fontSize: 10,
           fontWeight: FontWeight.w700,
         ),
@@ -5751,15 +5749,15 @@ class _ChangeStatusBadge extends StatelessWidget {
   /// English: Builds the current component UI.
   @override
   Widget build(BuildContext context) {
-    final ColorScheme colors = Theme.of(context).colorScheme;
+    final GitDesktopColors tokens = GitDesktopColors.of(context);
     final (String, Color) display = switch (kind) {
-      RepositoryChangeKind.modified => ('M', colors.primary),
-      RepositoryChangeKind.added => ('+', colors.tertiary),
-      RepositoryChangeKind.deleted => ('D', colors.error),
-      RepositoryChangeKind.renamed => ('R', colors.secondary),
-      RepositoryChangeKind.copied => ('C', colors.secondary),
-      RepositoryChangeKind.untracked => ('?', colors.onSurfaceVariant),
-      RepositoryChangeKind.conflicted => ('!', colors.error),
+      RepositoryChangeKind.modified => ('M', tokens.gitModified),
+      RepositoryChangeKind.added => ('+', tokens.gitAdded),
+      RepositoryChangeKind.deleted => ('D', tokens.gitDeleted),
+      RepositoryChangeKind.renamed => ('R', tokens.gitRenamed),
+      RepositoryChangeKind.copied => ('C', tokens.gitRenamed),
+      RepositoryChangeKind.untracked => ('?', tokens.gitUntracked),
+      RepositoryChangeKind.conflicted => ('!', tokens.gitConflict),
     };
 
     return Container(
@@ -5768,7 +5766,7 @@ class _ChangeStatusBadge extends StatelessWidget {
       alignment: Alignment.center,
       decoration: BoxDecoration(
         color: display.$2.withValues(alpha: .14),
-        borderRadius: BorderRadius.circular(4),
+        borderRadius: BorderRadius.circular(GitDesktopRadius.xs),
       ),
       child: Text(
         display.$1,
@@ -5828,7 +5826,7 @@ class _DiffPreview extends StatelessWidget {
                   message: '返回文件列表',
                   child: InkWell(
                     onTap: onBack,
-                    borderRadius: BorderRadius.circular(4),
+                    borderRadius: BorderRadius.circular(GitDesktopRadius.xs),
                     child: const Padding(
                       padding: EdgeInsets.symmetric(horizontal: 3),
                       child: Icon(Icons.arrow_back, size: 15),
@@ -5926,19 +5924,17 @@ class _DiffLine extends StatelessWidget {
   /// English: Builds the current component UI.
   @override
   Widget build(BuildContext context) {
-    final ColorScheme colors = Theme.of(context).colorScheme;
+    final GitDesktopColors tokens = GitDesktopColors.of(context);
     final Color? background = switch (line.kind) {
-      DiffLineKind.addition => colors.tertiaryContainer.withValues(alpha: .46),
-      DiffLineKind.deletion => colors.errorContainer.withValues(alpha: .46),
-      DiffLineKind.hunkHeader => colors.primaryContainer.withValues(alpha: .5),
-      DiffLineKind.fileHeader => colors.surfaceContainerHigh,
+      DiffLineKind.addition => tokens.diffAddBg,
+      DiffLineKind.deletion => tokens.diffDelBg,
+      DiffLineKind.hunkHeader => tokens.diffHunkBg,
+      DiffLineKind.fileHeader => tokens.bgHover,
       _ => null,
     };
     final Color foreground = switch (line.kind) {
-      DiffLineKind.addition => colors.onTertiaryContainer,
-      DiffLineKind.deletion => colors.onErrorContainer,
-      DiffLineKind.hunkHeader => colors.onPrimaryContainer,
-      _ => colors.onSurface,
+      DiffLineKind.hunkHeader => tokens.textMuted,
+      _ => tokens.text,
     };
 
     return Container(
@@ -6143,12 +6139,12 @@ class _CommitDetailsContent extends StatelessWidget {
               _StatLabel(
                 icon: Icons.add,
                 value: '+${details.additions}',
-                color: colors.tertiary,
+                color: GitDesktopColors.of(context).gitAdded,
               ),
               _StatLabel(
                 icon: Icons.remove,
                 value: '−${details.deletions}',
-                color: colors.error,
+                color: GitDesktopColors.of(context).gitDeleted,
               ),
             ],
           ),
@@ -7460,7 +7456,7 @@ class _StandaloneStateView extends StatelessWidget {
                 elevation: 0,
                 color: colors.surfaceContainerLow,
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
+                  borderRadius: BorderRadius.circular(GitDesktopRadius.lg),
                   side: BorderSide(color: colors.outlineVariant),
                 ),
                 child: Padding(
@@ -7473,7 +7469,9 @@ class _StandaloneStateView extends StatelessWidget {
                         height: 54,
                         decoration: BoxDecoration(
                           color: colors.primaryContainer,
-                          borderRadius: BorderRadius.circular(14),
+                          borderRadius: BorderRadius.circular(
+                            GitDesktopRadius.lg,
+                          ),
                         ),
                         child: Icon(
                           icon,
@@ -7506,7 +7504,9 @@ class _StandaloneStateView extends StatelessWidget {
                           padding: const EdgeInsets.all(10),
                           decoration: BoxDecoration(
                             color: colors.surfaceContainerHighest,
-                            borderRadius: BorderRadius.circular(7),
+                            borderRadius: BorderRadius.circular(
+                              GitDesktopRadius.sm,
+                            ),
                           ),
                           child: SelectionArea(
                             child: SingleChildScrollView(

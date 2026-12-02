@@ -1,255 +1,287 @@
 import 'package:flutter/material.dart';
 
-/// 中文：创建与桌面 Git 工作台信息密度相匹配的应用主题。
-/// 输入亮度并返回无外部 UI 依赖的不可变 [ThemeData]；调用方在每次
-/// [MaterialApp] 重建时读取它，不持有窗口或异步资源。
+import '../presentation/design_tokens.dart';
+
+/// 中文：按 Git Desktop 设计规范创建与桌面 Git 工作台信息密度相匹配的应用主题。
+/// 输入亮度并返回无外部 UI 依赖的不可变 [ThemeData]，其中注册了
+/// [GitDesktopColors] 扩展；调用方在每次 [MaterialApp] 重建时读取它，
+/// 不持有窗口或异步资源。
 ///
-/// English: Creates the application theme with the density and visual
-/// hierarchy of a desktop Git workbench. It returns immutable [ThemeData] for
-/// the requested brightness and owns no window or asynchronous resources.
+/// English: Creates the application theme from the Git Desktop design system,
+/// with the density and hierarchy of a desktop Git workbench. It returns
+/// immutable [ThemeData] for the requested brightness with the
+/// [GitDesktopColors] extension registered, and owns no window or asynchronous
+/// resources.
 ThemeData buildGitDesktopTheme(Brightness brightness) {
-  final isDark = brightness == Brightness.dark;
-  final colors = _colorScheme(brightness);
+  final GitDesktopColors tokens = brightness == Brightness.dark
+      ? GitDesktopColors.dark
+      : GitDesktopColors.light;
+  final colors = _colorScheme(brightness, tokens);
   final textTheme = _textTheme(colors);
+  final controlShape = RoundedRectangleBorder(
+    borderRadius: BorderRadius.circular(GitDesktopRadius.sm),
+  );
+  final raisedShape = RoundedRectangleBorder(
+    borderRadius: BorderRadius.circular(GitDesktopRadius.md),
+    side: BorderSide(color: tokens.border),
+  );
   return ThemeData(
     useMaterial3: true,
     brightness: brightness,
     colorScheme: colors,
-    scaffoldBackgroundColor: colors.surface,
+    extensions: <ThemeExtension<dynamic>>[tokens],
+    scaffoldBackgroundColor: tokens.bgApp,
     textTheme: textTheme,
     dividerTheme: DividerThemeData(
-      color: colors.outlineVariant,
+      color: tokens.border,
       space: 1,
       thickness: 1,
     ),
     appBarTheme: AppBarTheme(
-      backgroundColor: colors.surfaceContainerHigh,
-      foregroundColor: colors.onSurface,
+      backgroundColor: tokens.bgToolbar,
+      foregroundColor: tokens.text,
       toolbarHeight: 38,
       elevation: 0,
       scrolledUnderElevation: 0,
       surfaceTintColor: Colors.transparent,
-      titleTextStyle: textTheme.titleSmall?.copyWith(
-        fontWeight: FontWeight.w600,
-      ),
+      titleTextStyle: textTheme.titleSmall,
     ),
     inputDecorationTheme: InputDecorationTheme(
       isDense: true,
       filled: true,
-      fillColor: isDark
-          ? colors.surfaceContainerLowest
-          : colors.surfaceContainerLow,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
-      hintStyle: textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
-      border: _inputBorder(colors.outlineVariant),
-      enabledBorder: _inputBorder(colors.outlineVariant),
-      focusedBorder: _inputBorder(colors.primary, width: 1.5),
-      errorBorder: _inputBorder(colors.error),
-      focusedErrorBorder: _inputBorder(colors.error, width: 1.5),
+      fillColor: tokens.bgPanel,
+      contentPadding: const EdgeInsets.symmetric(
+        horizontal: GitDesktopSpace.s8,
+        vertical: GitDesktopSpace.s8,
+      ),
+      hintStyle: textTheme.bodySmall?.copyWith(color: tokens.textSubtle),
+      border: _inputBorder(tokens.border),
+      enabledBorder: _inputBorder(tokens.border),
+      focusedBorder: _inputBorder(tokens.accent, width: 1.5),
+      errorBorder: _inputBorder(tokens.danger),
+      focusedErrorBorder: _inputBorder(tokens.danger, width: 1.5),
     ),
     popupMenuTheme: PopupMenuThemeData(
-      color: colors.surfaceContainerHigh,
+      color: tokens.bgRaised,
       surfaceTintColor: Colors.transparent,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(3),
-        side: BorderSide(color: colors.outlineVariant),
-      ),
+      shape: raisedShape,
       textStyle: textTheme.bodySmall,
     ),
     menuTheme: MenuThemeData(
       style: MenuStyle(
-        backgroundColor: WidgetStatePropertyAll(colors.surfaceContainerHigh),
+        backgroundColor: WidgetStatePropertyAll(tokens.bgRaised),
         surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
-        shape: WidgetStatePropertyAll(
-          RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(3),
-            side: BorderSide(color: colors.outlineVariant),
-          ),
-        ),
+        shape: WidgetStatePropertyAll(raisedShape),
       ),
+    ),
+    dialogTheme: DialogThemeData(
+      backgroundColor: tokens.bgRaised,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(GitDesktopRadius.lg),
+      ),
+      titleTextStyle: textTheme.titleLarge,
+      contentTextStyle: textTheme.bodyMedium,
     ),
     tooltipTheme: TooltipThemeData(
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF15191B) : const Color(0xFF2C3438),
-        borderRadius: BorderRadius.circular(3),
+        color: tokens.bgRaised,
+        borderRadius: BorderRadius.circular(GitDesktopRadius.md),
+        border: Border.all(color: tokens.border),
       ),
-      textStyle: textTheme.labelSmall?.copyWith(color: Colors.white),
+      textStyle: textTheme.labelSmall?.copyWith(
+        color: tokens.text,
+        fontWeight: FontWeight.w400,
+      ),
       waitDuration: const Duration(milliseconds: 450),
     ),
-    iconTheme: IconThemeData(color: colors.onSurfaceVariant, size: 18),
+    iconTheme: IconThemeData(
+      color: tokens.textMuted,
+      size: GitDesktopSize.iconLg,
+    ),
     listTileTheme: ListTileThemeData(
       dense: true,
       minVerticalPadding: 2,
       contentPadding: const EdgeInsets.symmetric(horizontal: 10),
-      iconColor: colors.onSurfaceVariant,
-      textColor: colors.onSurface,
+      iconColor: tokens.textMuted,
+      textColor: tokens.text,
+      selectedColor: tokens.text,
+      selectedTileColor: tokens.bgSelected,
+    ),
+    checkboxTheme: CheckboxThemeData(
+      side: BorderSide(color: tokens.borderStrong),
+      checkColor: WidgetStatePropertyAll(tokens.textOnAccent),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+    ),
+    progressIndicatorTheme: ProgressIndicatorThemeData(
+      color: tokens.accent,
+      linearTrackColor: tokens.bgSelectedMuted,
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
-        minimumSize: const Size(0, 30),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        foregroundColor: colors.primary,
+        minimumSize: const Size(0, GitDesktopSize.controlMd),
+        padding: const EdgeInsets.symmetric(
+          horizontal: GitDesktopSpace.s12,
+          vertical: GitDesktopSpace.s6,
+        ),
+        foregroundColor: tokens.accentText,
         textStyle: textTheme.labelMedium,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(3)),
+        shape: controlShape,
       ),
     ),
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
-        minimumSize: const Size(0, 30),
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-        backgroundColor: colors.primary,
-        foregroundColor: colors.onPrimary,
+        minimumSize: const Size(0, GitDesktopSize.controlMd),
+        padding: const EdgeInsets.symmetric(
+          horizontal: GitDesktopSpace.s12,
+          vertical: GitDesktopSpace.s6,
+        ),
+        backgroundColor: tokens.accent,
+        foregroundColor: tokens.textOnAccent,
         textStyle: textTheme.labelMedium,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(3)),
+        shape: controlShape,
       ),
     ),
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
-        minimumSize: const Size(0, 30),
-        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
-        foregroundColor: colors.onSurface,
-        side: BorderSide(color: colors.outline),
+        minimumSize: const Size(0, GitDesktopSize.controlMd),
+        padding: const EdgeInsets.symmetric(
+          horizontal: GitDesktopSpace.s12,
+          vertical: GitDesktopSpace.s6,
+        ),
+        foregroundColor: tokens.text,
+        backgroundColor: tokens.bgPanel,
+        side: BorderSide(color: tokens.borderStrong),
         textStyle: textTheme.labelMedium,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(3)),
+        shape: controlShape,
       ),
     ),
     snackBarTheme: SnackBarThemeData(
-      backgroundColor: isDark
-          ? colors.surfaceContainerHighest
-          : const Color(0xFF2D363B),
-      contentTextStyle: textTheme.bodySmall?.copyWith(color: Colors.white),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(3)),
+      backgroundColor: tokens.bgRaised,
+      contentTextStyle: textTheme.bodySmall?.copyWith(color: tokens.text),
+      actionTextColor: tokens.accentText,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(GitDesktopRadius.md),
+        side: BorderSide(color: tokens.border),
+      ),
       behavior: SnackBarBehavior.floating,
     ),
   );
 }
 
-/// 中文：返回指定亮度下的应用语义颜色 token。
-/// 不读取窗口状态，结果仅由 [brightness] 决定。
+/// 中文：把设计规范颜色 token 映射为 Material [ColorScheme]，供未直接读取
+/// [GitDesktopColors] 的组件使用。结果只由 [brightness] 与 [tokens] 决定。
 ///
-/// English: Returns semantic application color tokens for [brightness]. The
-/// result depends only on the requested brightness and reads no window state.
-ColorScheme _colorScheme(Brightness brightness) {
-  final isDark = brightness == Brightness.dark;
+/// English: Maps the design-system color tokens onto a Material [ColorScheme]
+/// for widgets that do not read [GitDesktopColors] directly. The result depends
+/// only on [brightness] and [tokens].
+ColorScheme _colorScheme(Brightness brightness, GitDesktopColors tokens) {
   return ColorScheme.fromSeed(
-    seedColor: const Color(0xFF147DC2),
+    seedColor: tokens.accent,
     brightness: brightness,
   ).copyWith(
-    primary: isDark ? const Color(0xFF1688D4) : const Color(0xFF0D70B5),
-    onPrimary: Colors.white,
-    primaryContainer: isDark
-        ? const Color(0xFF104F7B)
-        : const Color(0xFFD8EBF8),
-    onPrimaryContainer: isDark
-        ? const Color(0xFFD9EEFF)
-        : const Color(0xFF063B60),
-    secondary: isDark ? const Color(0xFFAEB9BE) : const Color(0xFF536168),
-    secondaryContainer: isDark
-        ? const Color(0xFF35464E)
-        : const Color(0xFFDCE5E9),
-    onSecondaryContainer: isDark
-        ? const Color(0xFFDCE8ED)
-        : const Color(0xFF263238),
-    tertiary: isDark ? const Color(0xFFFFB86A) : const Color(0xFFAF500F),
-    tertiaryContainer: isDark
-        ? const Color(0xFF613900)
-        : const Color(0xFFFFDCBD),
-    error: isDark ? const Color(0xFFFFB4AB) : const Color(0xFFBA1A1A),
-    onError: isDark ? const Color(0xFF690005) : Colors.white,
-    errorContainer: isDark ? const Color(0xFF93000A) : const Color(0xFFFFDAD6),
-    onErrorContainer: isDark
-        ? const Color(0xFFFFDAD6)
-        : const Color(0xFF410002),
-    surface: isDark ? const Color(0xFF202528) : const Color(0xFFF5F6F7),
-    onSurface: isDark ? const Color(0xFFE9EDF0) : const Color(0xFF202629),
-    surfaceContainerLowest: isDark
-        ? const Color(0xFF171B1D)
-        : const Color(0xFFFFFFFF),
-    surfaceContainerLow: isDark
-        ? const Color(0xFF252B2E)
-        : const Color(0xFFEEF0F1),
-    surfaceContainer: isDark
-        ? const Color(0xFF2B3235)
-        : const Color(0xFFE7EAEC),
-    surfaceContainerHigh: isDark
-        ? const Color(0xFF343C40)
-        : const Color(0xFFDDE2E5),
-    surfaceContainerHighest: isDark
-        ? const Color(0xFF424B50)
-        : const Color(0xFFCED5D9),
-    onSurfaceVariant: isDark
-        ? const Color(0xFFB5BEC3)
-        : const Color(0xFF58656C),
-    outline: isDark ? const Color(0xFF6E7B82) : const Color(0xFF8E989D),
-    outlineVariant: isDark ? const Color(0xFF424C51) : const Color(0xFFCBD1D4),
+    primary: tokens.accent,
+    onPrimary: tokens.textOnAccent,
+    primaryContainer: tokens.accentSoft,
+    onPrimaryContainer: tokens.accentText,
+    secondary: tokens.textMuted,
+    onSecondary: tokens.bgPanel,
+    secondaryContainer: tokens.bgSelected,
+    onSecondaryContainer: tokens.text,
+    tertiary: tokens.success,
+    onTertiary: tokens.bgPanel,
+    tertiaryContainer: tokens.successSoft,
+    onTertiaryContainer: tokens.text,
+    error: tokens.danger,
+    onError: tokens.textOnDanger,
+    errorContainer: tokens.dangerSoft,
+    onErrorContainer: tokens.text,
+    surface: tokens.bgApp,
+    onSurface: tokens.text,
+    surfaceContainerLowest: tokens.bgPanel,
+    surfaceContainerLow: tokens.bgSidebar,
+    surfaceContainer: tokens.bgToolbar,
+    surfaceContainerHigh: tokens.bgHover,
+    surfaceContainerHighest: tokens.bgSelectedMuted,
+    onSurfaceVariant: tokens.textMuted,
+    outline: tokens.borderStrong,
+    outlineVariant: tokens.border,
     shadow: Colors.black,
     scrim: Colors.black,
   );
 }
 
-/// 中文：建立紧凑的系统字体层级，并应用指定前景色。
+/// 中文：按设计规范的字号层级建立紧凑的系统字体文本主题，并应用前景色。
+/// display=22/28，title=15/20，heading=13/18，body=13/18，small=12/16，
+/// button=12/16，label/caption=11/14。
 ///
-/// English: Builds the compact system typography hierarchy and applies the
-/// supplied foreground colors.
+/// English: Builds the compact system-font text theme from the design-system
+/// type scale and applies the foreground colors.
 TextTheme _textTheme(ColorScheme colors) => TextTheme(
-  displayLarge: const TextStyle(fontSize: 26, height: 1.15),
-  displayMedium: const TextStyle(fontSize: 22, height: 1.18),
-  displaySmall: const TextStyle(fontSize: 20, height: 1.2),
+  displayLarge: const TextStyle(fontSize: 26, height: 32 / 26),
+  displayMedium: const TextStyle(fontSize: 24, height: 30 / 24),
+  displaySmall: const TextStyle(
+    fontSize: 22,
+    height: 28 / 22,
+    fontWeight: FontWeight.w600,
+    letterSpacing: -0.2,
+  ),
   headlineLarge: const TextStyle(
     fontSize: 18,
-    height: 1.22,
+    height: 24 / 18,
     fontWeight: FontWeight.w600,
   ),
   headlineMedium: const TextStyle(
     fontSize: 16,
-    height: 1.25,
+    height: 22 / 16,
     fontWeight: FontWeight.w600,
   ),
   headlineSmall: const TextStyle(
     fontSize: 15,
-    height: 1.28,
+    height: 20 / 15,
     fontWeight: FontWeight.w600,
   ),
   titleLarge: const TextStyle(
-    fontSize: 16,
-    height: 1.25,
+    fontSize: 15,
+    height: 20 / 15,
     fontWeight: FontWeight.w600,
   ),
   titleMedium: const TextStyle(
     fontSize: 14,
-    height: 1.3,
+    height: 18 / 14,
     fontWeight: FontWeight.w600,
   ),
   titleSmall: const TextStyle(
     fontSize: 13,
-    height: 1.3,
+    height: 18 / 13,
     fontWeight: FontWeight.w600,
   ),
-  bodyLarge: const TextStyle(fontSize: 14, height: 1.35),
-  bodyMedium: const TextStyle(fontSize: 13, height: 1.35),
-  bodySmall: const TextStyle(fontSize: 12, height: 1.3),
+  bodyLarge: const TextStyle(fontSize: 14, height: 20 / 14),
+  bodyMedium: const TextStyle(fontSize: 13, height: 18 / 13),
+  bodySmall: const TextStyle(fontSize: 12, height: 16 / 12),
   labelLarge: const TextStyle(
     fontSize: 13,
-    height: 1.2,
-    fontWeight: FontWeight.w600,
+    height: 18 / 13,
+    fontWeight: FontWeight.w500,
   ),
   labelMedium: const TextStyle(
     fontSize: 12,
-    height: 1.2,
-    fontWeight: FontWeight.w600,
+    height: 16 / 12,
+    fontWeight: FontWeight.w500,
   ),
   labelSmall: const TextStyle(
     fontSize: 11,
-    height: 1.18,
+    height: 14 / 11,
     fontWeight: FontWeight.w600,
   ),
 ).apply(bodyColor: colors.onSurface, displayColor: colors.onSurface);
 
-/// 中文：创建工作台输入控件共用的低圆角边框。
+/// 中文：创建工作台输入控件共用的边框，圆角为 [GitDesktopRadius.sm]。
 ///
-/// English: Creates the shared low-radius border for workbench inputs.
+/// English: Creates the shared border for workbench inputs, rounded with
+/// [GitDesktopRadius.sm].
 OutlineInputBorder _inputBorder(Color color, {double width = 1}) =>
     OutlineInputBorder(
-      borderRadius: BorderRadius.circular(3),
+      borderRadius: BorderRadius.circular(GitDesktopRadius.sm),
       borderSide: BorderSide(color: color, width: width),
     );

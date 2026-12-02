@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'design_tokens.dart';
 
 /// One aligned row in the internal conflict comparison.
 ///
@@ -447,10 +448,10 @@ class _SideBySideDiff extends StatelessWidget {
             child: DecoratedBox(
               decoration: BoxDecoration(
                 border: Border.all(color: theme.dividerColor),
-                borderRadius: BorderRadius.circular(6),
+                borderRadius: BorderRadius.circular(GitDesktopRadius.sm),
               ),
               child: ClipRRect(
-                borderRadius: BorderRadius.circular(5),
+                borderRadius: BorderRadius.circular(GitDesktopRadius.sm),
                 child: Column(
                   children: [
                     _DiffHeader(oursLabel: oursLabel, theirsLabel: theirsLabel),

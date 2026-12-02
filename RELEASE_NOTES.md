@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- 引入 Git Desktop 设计规范：界面改用冷灰中性色和单一青色强调色，文件状态、Diff、远端分支、标签和提交图车道都有独立语义色；按钮与输入框圆角调整为 5px，菜单 8px，弹窗 12px；弹窗标题去掉灰色底条；浅色与深色主题的文字对比度均不低于 4.5:1。
+  Introduce the Git Desktop design system: cool neutral surfaces with a single cyan accent, dedicated colors for file status, diffs, remote branches, tags and graph lanes, 5px control radius, 8px menus, 12px dialogs, and dialog titles without the gray band. Text contrast is at least 4.5:1 in both themes.
+
 - 重新设计应用图标：深色底板上，青紫渐变主线分出一条粉色分支，节点带霓虹发光，小尺寸下仍清晰可辨。
   Redesign the app icon as a neon branch mark: a cyan-to-violet main line with a pink feature branch and glowing commit nodes.
 

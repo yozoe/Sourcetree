@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as path_utils;
+import 'design_tokens.dart';
 
 const double _repositoryLibraryIconSize = 36;
 
@@ -509,7 +510,7 @@ class _RepositoryLibraryTileState extends State<_RepositoryLibraryTile> {
           'repository-library-tile:${widget.repository.path}',
         ),
         color: widget.selected ? colors.secondaryContainer : Colors.transparent,
-        borderRadius: BorderRadius.circular(7),
+        borderRadius: BorderRadius.circular(GitDesktopRadius.sm),
         child: Listener(
           onPointerDown: (_) => _focusNode.requestFocus(),
           child: Focus(
@@ -519,7 +520,7 @@ class _RepositoryLibraryTileState extends State<_RepositoryLibraryTile> {
             child: InkWell(
               canRequestFocus: false,
               onDoubleTap: widget.onPressed,
-              borderRadius: BorderRadius.circular(7),
+              borderRadius: BorderRadius.circular(GitDesktopRadius.sm),
               child: Semantics(
                 button: true,
                 selected: widget.selected,
@@ -535,7 +536,9 @@ class _RepositoryLibraryTileState extends State<_RepositoryLibraryTile> {
                   decoration: _focused
                       ? BoxDecoration(
                           border: Border.all(color: colors.primary, width: 2),
-                          borderRadius: BorderRadius.circular(7),
+                          borderRadius: BorderRadius.circular(
+                            GitDesktopRadius.sm,
+                          ),
                         )
                       : null,
                   child: Row(
@@ -593,7 +596,9 @@ class _RepositoryLibraryTileState extends State<_RepositoryLibraryTile> {
                           ),
                           decoration: BoxDecoration(
                             color: colors.primary,
-                            borderRadius: BorderRadius.circular(10),
+                            borderRadius: BorderRadius.circular(
+                              GitDesktopRadius.md,
+                            ),
                           ),
                           child: Text(
                             '当前',
@@ -658,7 +663,7 @@ class _RepositoryLibraryBranchStatus extends StatelessWidget {
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
                 decoration: BoxDecoration(
                   color: badgeColor,
-                  borderRadius: BorderRadius.circular(9),
+                  borderRadius: BorderRadius.circular(GitDesktopRadius.md),
                 ),
                 child: Text(
                   '${repository.changedFileCount}',
@@ -682,7 +687,7 @@ class _RepositoryLibraryBranchStatus extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
             decoration: BoxDecoration(
               color: badgeColor,
-              borderRadius: BorderRadius.circular(3),
+              borderRadius: BorderRadius.circular(GitDesktopRadius.xs),
             ),
             child: Row(
               mainAxisSize: MainAxisSize.min,
@@ -835,7 +840,7 @@ class _RepositoryDirectoryDropOverlay extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 22),
             decoration: BoxDecoration(
               color: colors.surface,
-              borderRadius: BorderRadius.circular(12),
+              borderRadius: BorderRadius.circular(GitDesktopRadius.lg),
               border: Border.all(color: colors.primary, width: 2),
             ),
             child: Column(

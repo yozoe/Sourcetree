@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:git_desktop/src/app/git_desktop_theme.dart';
 import 'package:git_desktop/src/app/theme_preferences.dart';
+import 'package:git_desktop/src/presentation/design_tokens.dart';
 
 void main() {
   test('file store round-trips display mode selections', () async {
@@ -93,16 +94,28 @@ void main() {
     expect(didFinish, isTrue);
   });
 
-  test('workbench theme uses the compact graphite palette', () {
-    final theme = buildGitDesktopTheme(Brightness.dark);
+  test('workbench theme maps the design system tokens', () {
+    for (final brightness in Brightness.values) {
+      final theme = buildGitDesktopTheme(brightness);
+      final tokens = brightness == Brightness.dark
+          ? GitDesktopColors.dark
+          : GitDesktopColors.light;
 
-    expect(theme.colorScheme.surface, const Color(0xFF202528));
-    expect(theme.colorScheme.surfaceContainerHigh, const Color(0xFF343C40));
-    expect(theme.colorScheme.primary, const Color(0xFF1688D4));
-    expect(theme.textTheme.bodySmall?.fontSize, 12);
-    expect(theme.textTheme.titleLarge?.fontSize, 16);
-    final border = theme.inputDecorationTheme.border! as OutlineInputBorder;
-    expect(border.borderRadius, BorderRadius.circular(3));
+      expect(theme.extension<GitDesktopColors>(), same(tokens));
+      expect(theme.colorScheme.surface, tokens.bgApp);
+      expect(theme.colorScheme.surfaceContainerLowest, tokens.bgPanel);
+      expect(theme.colorScheme.surfaceContainerHigh, tokens.bgHover);
+      expect(theme.colorScheme.primary, tokens.accent);
+      expect(theme.colorScheme.onPrimary, tokens.textOnAccent);
+      expect(theme.colorScheme.outlineVariant, tokens.border);
+      expect(theme.textTheme.bodyMedium?.fontSize, 13);
+      expect(theme.textTheme.bodySmall?.fontSize, 12);
+      expect(theme.textTheme.titleLarge?.fontSize, 15);
+      final border = theme.inputDecorationTheme.border! as OutlineInputBorder;
+      expect(border.borderRadius, BorderRadius.circular(GitDesktopRadius.sm));
+    }
+    expect(GitDesktopColors.light.lanes, hasLength(8));
+    expect(GitDesktopColors.dark.accent, const Color(0xFF2CC4E0));
   });
 }
 
