@@ -320,7 +320,7 @@ detached HEAD、SHA-1/SHA-256 等边界。
   通过进程内协调器回传首页串行登记；只有持久化成功才确认跨窗口登记，失败会保留原生 pending 记录并进入可见错误状态。普通添加、选择、排序和拖入后的保存失败均提示当前窗口保留但尚未落盘，且拖入流程不会同时显示成功；shutdown flush 不伪装成功。不保存凭据、Git 操作记录或仓库内容。
 - macOS Dock 与激活：唯一 regular app 进程管理全部窗口；窗口协调器负责恢复最小化窗口、
   移动到当前 Space 并置前，不创建额外 Dock 图标。
-- macOS 应用图标：已交付原创分支提交图标，统一从 `design/render_icon.swift` 渲染
+- macOS 应用图标：已交付原创霓虹分支图标（深色底板、青紫渐变主线与粉色分出分支、节点外发光），统一从 `design/render_icon.swift` 渲染
   AppIcon/DockIcon 全尺寸资源，外围使用真实透明安全边距；运行时 Dock 视图不重复缩进，
   `flutter run` 与安装包使用一致的视觉尺寸。
 - macOS 单进程多窗口宿主：首页使用初始 Flutter Engine，每个工作区在当前进程创建并持有独立

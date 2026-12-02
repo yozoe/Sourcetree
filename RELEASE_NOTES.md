@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- 重新设计应用图标：深色底板上，青紫渐变主线分出一条粉色分支，节点带霓虹发光，小尺寸下仍清晰可辨。
+  Redesign the app icon as a neon branch mark: a cyan-to-violet main line with a pink feature branch and glowing commit nodes.
+
 - 窗口移动和分隔线拖动暂停后才保存布局，减少连续拖动时的卡顿。关闭或退出时保存最后一次调整。
   Batch layout saves after window and divider drags pause, and retain the final adjustment on close or quit.
 

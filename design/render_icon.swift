@@ -1,112 +1,156 @@
+// Renders the macOS AppIcon and DockIcon assets from vector drawing code.
+// 从矢量绘制代码渲染 macOS AppIcon 与 DockIcon 全尺寸资源。
+//
+// Usage / 用法（在仓库根目录运行）:
+//   swift design/render_icon.swift [assets-dir]
+// Default assets-dir: macos/Runner/Assets.xcassets
+// Writes AppIcon.appiconset/app_icon_{16..1024}.png and
+// DockIcon.imageset/dock_icon_{512,1024}.png.
+
 import CoreGraphics
 import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-let outputDirectory = CommandLine.arguments.count > 1 ? CommandLine.arguments[1] : "macos/Runner/Assets.xcassets/AppIcon.appiconset"
+let assetsDirectory =
+  CommandLine.arguments.count > 1
+  ? CommandLine.arguments[1] : "macos/Runner/Assets.xcassets"
+let appIconDirectory = "\(assetsDirectory)/AppIcon.appiconset"
+let dockIconDirectory = "\(assetsDirectory)/DockIcon.imageset"
 let fm = FileManager.default
-try fm.createDirectory(atPath: outputDirectory, withIntermediateDirectories: true)
+try fm.createDirectory(atPath: appIconDirectory, withIntermediateDirectories: true)
+try fm.createDirectory(atPath: dockIconDirectory, withIntermediateDirectories: true)
 
+let sRGB = CGColorSpace(name: CGColorSpace.sRGB)!
+
+func rgb(_ hex: UInt32, _ alpha: CGFloat = 1) -> CGColor {
+  CGColor(
+    red: CGFloat((hex >> 16) & 0xFF) / 255,
+    green: CGFloat((hex >> 8) & 0xFF) / 255,
+    blue: CGFloat(hex & 0xFF) / 255,
+    alpha: alpha)
+}
+
+/// Draws the icon into a `size`-pixel bitmap using a 1024pt top-left canvas.
+/// 在 1024pt、左上角为原点的画布上绘制图标，并输出 `size` 像素位图。
 func drawIcon(size: Int) -> CGImage? {
-  guard let context = CGContext(
-    data: nil, width: size, height: size, bitsPerComponent: 8,
-    bytesPerRow: size * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!,
-    bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
-  ) else { return nil }
+  guard
+    let context = CGContext(
+      data: nil, width: size, height: size, bitsPerComponent: 8,
+      bytesPerRow: size * 4, space: sRGB,
+      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+  else { return nil }
   let scale = CGFloat(size) / 1024
   context.scaleBy(x: scale, y: scale)
   context.translateBy(x: 0, y: 1024)
   context.scaleBy(x: 1, y: -1)
-  let bounds = CGRect(x: 92, y: 92, width: 840, height: 840)
-  let surface = CGPath(
-    roundedRect: bounds,
-    cornerWidth: 188,
-    cornerHeight: 188,
-    transform: nil
-  )
 
-  // A soft shadow gives the tile the compact, raised macOS Dock presence used
-  // by classic desktop Git clients while keeping the perimeter transparent.
+  // macOS icon grid: 824pt rounded tile centered in the 1024pt canvas, so the
+  // transparent margin matches neighbouring system icons in Finder and Dock.
+  let bounds = CGRect(x: 100, y: 100, width: 824, height: 824)
+  let surface = CGPath(
+    roundedRect: bounds, cornerWidth: 185, cornerHeight: 185, transform: nil)
+
   context.saveGState()
   context.setShadow(
-    offset: CGSize(width: 0, height: 24),
-    blur: 28,
-    color: CGColor(red: 0.01, green: 0.06, blue: 0.18, alpha: 0.55)
-  )
-  context.setFillColor(CGColor(red: 0.03, green: 0.28, blue: 0.88, alpha: 1))
+    offset: CGSize(width: 0, height: 14), blur: 28, color: rgb(0x000000, 0.4))
+  context.setFillColor(rgb(0x0C0E14))
   context.addPath(surface)
   context.fillPath()
   context.restoreGState()
 
+  let cyan = rgb(0x22D3EE)
+  let violet = rgb(0xA855F7)
+  let pink = rgb(0xF472B6)
+  let nodeCenter = rgb(0x10131B)
+
+  // Dark ink tile with a soft violet glow behind the mark.
   context.saveGState()
   context.addPath(surface)
   context.clip()
-  let colors = [
-    CGColor(red: 0.12, green: 0.42, blue: 1, alpha: 1),
-    CGColor(red: 0.02, green: 0.27, blue: 0.91, alpha: 1),
-    CGColor(red: 0.01, green: 0.18, blue: 0.69, alpha: 1),
-  ] as CFArray
   context.drawLinearGradient(
     CGGradient(
-      colorsSpace: CGColorSpace(name: CGColorSpace.sRGB)!,
-      colors: colors,
-      locations: [0, 0.56, 1]
-    )!,
-    start: CGPoint(x: 512, y: 94),
-    end: CGPoint(x: 512, y: 934),
-    options: []
-  )
-
+      colorsSpace: sRGB,
+      colors: [rgb(0x262C3A), rgb(0x161A24), rgb(0x0C0E14)] as CFArray,
+      locations: [0, 0.55, 1])!,
+    start: CGPoint(x: 512, y: 100), end: CGPoint(x: 512, y: 924), options: [])
+  context.drawRadialGradient(
+    CGGradient(
+      colorsSpace: sRGB,
+      colors: [violet.copy(alpha: 0.22)!, violet.copy(alpha: 0)!] as CFArray,
+      locations: [0, 1])!,
+    startCenter: CGPoint(x: 512, y: 512), startRadius: 0,
+    endCenter: CGPoint(x: 512, y: 512), endRadius: 420, options: [])
   context.restoreGState()
 
-  let white = CGColor(red: 0.97, green: 0.99, blue: 1, alpha: 1)
+  // Original "branch out" mark: a main line with two commits and a feature
+  // branch leaving it with vertical tangents, centered on the tile midline.
+  let mainX: CGFloat = 400
+  let branchX: CGFloat = 624
+  let top = CGPoint(x: mainX, y: 300)
+  let bottom = CGPoint(x: mainX, y: 724)
+  let tip = CGPoint(x: branchX, y: 400)
+  let forkStart = CGPoint(x: mainX, y: 660)
 
-  // The reference uses a generously sized central mark. Scale the complete
-  // mark as one unit so its nodes, counters, trunk, and branch remain aligned
-  // while the surrounding blue tile and transparent Dock margin stay intact.
-  context.saveGState()
-  context.translateBy(x: 512, y: 512)
-  context.scaleBy(x: 1.22, y: 1.22)
-  context.translateBy(x: -512, y: -512)
-
-  // Original Git mark: one primary commit flows into a short trunk and a
-  // smaller side commit. Draw all white parts in one flat pass so overlapping
-  // geometry remains a continuous shape with no internal shadow seam.
-  context.setStrokeColor(white)
-  context.setLineWidth(92)
-  context.setLineCap(.round)
-  context.setLineJoin(.round)
-  let trunk = CGMutablePath()
-  trunk.move(to: CGPoint(x: 500, y: 447))
-  trunk.addLine(to: CGPoint(x: 500, y: 704))
-  context.addPath(trunk)
-  context.strokePath()
+  /// Strokes `path` with a neon gradient plus a wider translucent halo.
+  /// 以霓虹渐变描边 `path`，并在外侧叠加更宽的半透明光晕。
+  func neonStroke(_ path: CGPath, from: CGPoint, to: CGPoint, colors: [CGColor]) {
+    let gradient = CGGradient(
+      colorsSpace: sRGB, colors: colors as CFArray, locations: nil)!
+    for (width, alpha) in [(CGFloat(106), CGFloat(0.16)), (56, 1)] {
+      context.saveGState()
+      context.addPath(path)
+      context.setLineWidth(width)
+      context.setLineCap(.round)
+      context.setLineJoin(.round)
+      context.replacePathWithStrokedPath()
+      context.clip()
+      context.setAlpha(alpha)
+      context.drawLinearGradient(
+        gradient, start: from, end: to,
+        options: [.drawsBeforeStartLocation, .drawsAfterEndLocation])
+      context.restoreGState()
+    }
+  }
 
   let branch = CGMutablePath()
-  branch.move(to: CGPoint(x: 500, y: 556))
+  branch.move(to: forkStart)
   branch.addCurve(
-    to: CGPoint(x: 655, y: 650),
-    control1: CGPoint(x: 500, y: 612),
-    control2: CGPoint(x: 576, y: 650)
-  )
-  context.addPath(branch)
-  context.strokePath()
+    to: CGPoint(x: branchX, y: 470),
+    control1: CGPoint(x: mainX, y: 560),
+    control2: CGPoint(x: branchX, y: 580))
+  neonStroke(branch, from: forkStart, to: tip, colors: [violet, pink])
 
-  context.setFillColor(white)
-  context.fillEllipse(in: CGRect(x: 370, y: 258, width: 260, height: 260))
-  context.fillEllipse(in: CGRect(x: 593, y: 588, width: 124, height: 124))
+  let main = CGMutablePath()
+  main.move(to: top)
+  main.addLine(to: bottom)
+  neonStroke(main, from: top, to: bottom, colors: [cyan, violet])
 
-  // Blue counters keep both commits legible down to the 16 px rendition.
-  context.setFillColor(CGColor(red: 0.03, green: 0.30, blue: 0.91, alpha: 1))
-  context.fillEllipse(in: CGRect(x: 447, y: 335, width: 106, height: 106))
-  context.fillEllipse(in: CGRect(x: 631, y: 626, width: 48, height: 48))
-  context.restoreGState()
+  // Commit nodes: glowing lane-colored ring around a dark center.
+  func node(_ center: CGPoint, _ color: CGColor) {
+    let radius: CGFloat = 72
+    let outer = CGRect(
+      x: center.x - radius, y: center.y - radius,
+      width: radius * 2, height: radius * 2)
+    context.saveGState()
+    context.setShadow(offset: .zero, blur: 36, color: color.copy(alpha: 0.75)!)
+    context.setFillColor(color)
+    context.fillEllipse(in: outer)
+    context.restoreGState()
+    context.setFillColor(nodeCenter)
+    context.fillEllipse(in: outer.insetBy(dx: radius - 38, dy: radius - 38))
+  }
+  node(top, cyan)
+  node(bottom, violet)
+  node(tip, pink)
 
-  context.setStrokeColor(
-    CGColor(red: 0.68, green: 0.83, blue: 1, alpha: 0.45)
-  )
-  context.setLineWidth(3)
-  context.addPath(surface)
+  // Hairline rim highlight.
+  context.setStrokeColor(rgb(0xFFFFFF, 0.10))
+  context.setLineWidth(4)
+  context.addPath(
+    CGPath(
+      roundedRect: bounds.insetBy(dx: 2, dy: 2),
+      cornerWidth: 183, cornerHeight: 183, transform: nil))
   context.strokePath()
 
   // Keep at least one fully transparent pixel even in the 16 px rendition;
@@ -118,8 +162,27 @@ func drawIcon(size: Int) -> CGImage? {
   return context.makeImage()
 }
 
-let sizes = [16, 32, 64, 128, 256, 512, 1024]
-for size in sizes {
-  guard let image = drawIcon(size: size), let destination = CGImageDestinationCreateWithURL(URL(fileURLWithPath: "\(outputDirectory)/icon_\(size).png") as CFURL, UTType.png.identifier as CFString, 1, nil) else { continue }
-  CGImageDestinationAddImage(destination, image, nil); CGImageDestinationFinalize(destination)
+/// Writes one PNG rendition to `path`.
+/// 将单个尺寸的 PNG 写入 `path`。
+func write(size: Int, to path: String) {
+  guard let image = drawIcon(size: size),
+    let destination = CGImageDestinationCreateWithURL(
+      URL(fileURLWithPath: path) as CFURL, UTType.png.identifier as CFString, 1, nil)
+  else {
+    fputs("failed to render \(path)\n", stderr)
+    exit(1)
+  }
+  CGImageDestinationAddImage(destination, image, nil)
+  guard CGImageDestinationFinalize(destination) else {
+    fputs("failed to write \(path)\n", stderr)
+    exit(1)
+  }
+  print("wrote \(path)")
+}
+
+for size in [16, 32, 64, 128, 256, 512, 1024] {
+  write(size: size, to: "\(appIconDirectory)/app_icon_\(size).png")
+}
+for size in [512, 1024] {
+  write(size: size, to: "\(dockIconDirectory)/dock_icon_\(size).png")
 }
