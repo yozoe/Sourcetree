@@ -734,7 +734,7 @@ class _RepositoryToolbar extends StatelessWidget {
               children: [
                 const SizedBox(width: 12),
                 Icon(
-                  Icons.account_tree_outlined,
+                  GitDesktopIcons.repository,
                   size: 20,
                   color: colors.primary,
                   semanticLabel: 'Git 仓库',
@@ -782,7 +782,7 @@ class _RepositoryToolbar extends StatelessWidget {
                     children: [
                       _ToolbarAction(
                         action: RepositoryAction.commit,
-                        icon: Icons.check_circle_outline,
+                        icon: GitDesktopIcons.commit,
                         label: '提交',
                         repository: repository,
                         onAction: callbacks.onAction,
@@ -793,8 +793,8 @@ class _RepositoryToolbar extends StatelessWidget {
                             ? RepositoryAction.cancelStash
                             : RepositoryAction.stash,
                         icon: repository.isStashing
-                            ? Icons.cancel_outlined
-                            : Icons.inventory_2_outlined,
+                            ? GitDesktopIcons.cancel
+                            : GitDesktopIcons.stash,
                         label: repository.isStashing ? '取消贮藏' : '贮藏',
                         repository: repository,
                         onAction: callbacks.onAction,
@@ -804,14 +804,14 @@ class _RepositoryToolbar extends StatelessWidget {
                           !repository.isPulling) ...[
                         _ToolbarAction(
                           action: RepositoryAction.continueRebase,
-                          icon: Icons.play_arrow_outlined,
+                          icon: GitDesktopIcons.play,
                           label: '继续变基',
                           repository: repository,
                           onAction: callbacks.onAction,
                         ),
                         _ToolbarAction(
                           action: RepositoryAction.abortRebase,
-                          icon: Icons.stop_circle_outlined,
+                          icon: GitDesktopIcons.stop,
                           label: '中止变基',
                           repository: repository,
                           onAction: callbacks.onAction,
@@ -821,7 +821,7 @@ class _RepositoryToolbar extends StatelessWidget {
                           !repository.isPulling) ...[
                         _ToolbarAction(
                           action: RepositoryAction.continueSequencer,
-                          icon: Icons.play_arrow_outlined,
+                          icon: GitDesktopIcons.play,
                           label: repository.isCherryPickInProgress
                               ? '继续遴选'
                               : '继续回滚',
@@ -830,7 +830,7 @@ class _RepositoryToolbar extends StatelessWidget {
                         ),
                         _ToolbarAction(
                           action: RepositoryAction.abortSequencer,
-                          icon: Icons.stop_circle_outlined,
+                          icon: GitDesktopIcons.stop,
                           label: repository.isCherryPickInProgress
                               ? '中止遴选'
                               : '中止回滚',
@@ -843,8 +843,8 @@ class _RepositoryToolbar extends StatelessWidget {
                               ? RepositoryAction.cancelPull
                               : RepositoryAction.pull,
                           icon: repository.isPulling
-                              ? Icons.cancel_outlined
-                              : Icons.south,
+                              ? GitDesktopIcons.cancel
+                              : GitDesktopIcons.pull,
                           label: repository.isPulling ? '取消拉取' : '拉取',
                           repository: repository,
                           onAction: callbacks.onAction,
@@ -855,8 +855,8 @@ class _RepositoryToolbar extends StatelessWidget {
                             ? RepositoryAction.cancelPush
                             : RepositoryAction.push,
                         icon: repository.isPushing
-                            ? Icons.cancel_outlined
-                            : Icons.north,
+                            ? GitDesktopIcons.cancel
+                            : GitDesktopIcons.push,
                         label: repository.isPushing ? '取消推送' : '推送',
                         repository: repository,
                         onAction: callbacks.onAction,
@@ -873,8 +873,8 @@ class _RepositoryToolbar extends StatelessWidget {
                             ? RepositoryAction.cancelFetch
                             : RepositoryAction.fetch,
                         icon: repository.isFetching
-                            ? Icons.cancel_outlined
-                            : Icons.sync,
+                            ? GitDesktopIcons.cancel
+                            : GitDesktopIcons.fetch,
                         label: repository.isFetching ? '取消获取' : '获取',
                         repository: repository,
                         onAction: callbacks.onAction,
@@ -882,21 +882,21 @@ class _RepositoryToolbar extends StatelessWidget {
                       ),
                       _ToolbarAction(
                         action: RepositoryAction.createBranch,
-                        icon: Icons.call_split,
+                        icon: GitDesktopIcons.branch,
                         label: '分支',
                         repository: repository,
                         onAction: callbacks.onAction,
                       ),
                       _ToolbarAction(
                         action: RepositoryAction.mergeBranch,
-                        icon: Icons.merge_type,
+                        icon: GitDesktopIcons.merge,
                         label: '合并',
                         repository: repository,
                         onAction: callbacks.onAction,
                       ),
                       _ToolbarAction(
                         action: RepositoryAction.refresh,
-                        icon: Icons.refresh,
+                        icon: GitDesktopIcons.refresh,
                         label: '刷新',
                         repository: repository,
                         onAction: callbacks.onAction,
@@ -904,7 +904,7 @@ class _RepositoryToolbar extends StatelessWidget {
                       ),
                       _ToolbarAction(
                         action: RepositoryAction.openRepository,
-                        icon: Icons.folder_open_outlined,
+                        icon: GitDesktopIcons.folderOpen,
                         label: '打开仓库',
                         repository: repository,
                         onAction: callbacks.onAction,
@@ -971,7 +971,9 @@ class _BranchChip extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(
-                repository.isDetachedHead ? Icons.link_off : Icons.call_split,
+                repository.isDetachedHead
+                    ? GitDesktopIcons.detachedHead
+                    : GitDesktopIcons.branch,
                 size: 14,
                 color: colors.onSecondaryContainer,
               ),
@@ -1037,6 +1039,8 @@ class _ToolbarAction extends StatelessWidget {
           )
         : Badge(
             isLabelVisible: badge > 0,
+            // Keep the count beside the glyph instead of covering it.
+            offset: const Offset(GitDesktopSpace.s12, -GitDesktopSpace.s4),
             label: Text('$badge'),
             child: Icon(icon, size: 18),
           );
@@ -1144,7 +1148,7 @@ class _HistorySearchFieldState extends State<_HistorySearchField> {
         style: Theme.of(context).textTheme.bodySmall,
         decoration: const InputDecoration(
           hintText: '搜索提交',
-          prefixIcon: Icon(Icons.search, size: 17),
+          prefixIcon: Icon(GitDesktopIcons.search, size: 17),
           prefixIconConstraints: BoxConstraints(minWidth: 34, minHeight: 32),
           isDense: true,
           contentPadding: EdgeInsets.only(right: 10),
@@ -1224,7 +1228,7 @@ class _RefsNavigation extends StatelessWidget {
       child: CustomScrollView(
         slivers: [
           const SliverToBoxAdapter(
-            child: _PaneHeader(title: '仓库', icon: Icons.folder_open_outlined),
+            child: _PaneHeader(title: '仓库', icon: GitDesktopIcons.folderOpen),
           ),
           for (final RepositoryRefKind kind in RepositoryRefKind.values)
             if ((kind == RepositoryRefKind.localBranch
@@ -1271,7 +1275,7 @@ class _RefsNavigation extends StatelessWidget {
             const SliverFillRemaining(
               hasScrollBody: false,
               child: _PaneEmptyState(
-                icon: Icons.call_split,
+                icon: GitDesktopIcons.branch,
                 title: '暂无引用',
                 message: '分支、远端和标签会显示在这里。',
               ),
@@ -1443,7 +1447,7 @@ class _RefsNavigation extends StatelessWidget {
         _RefContextMenuItem(
           action: RepositoryRefContextAction.refresh,
           label: '刷新仓库',
-          icon: Icons.refresh,
+          icon: GitDesktopIcons.refresh,
           enabled: !disabledActions.contains(RepositoryAction.refresh),
         ),
       ];
@@ -1453,7 +1457,7 @@ class _RefsNavigation extends StatelessWidget {
         _RefContextMenuItem(
           action: RepositoryRefContextAction.refresh,
           label: '刷新仓库',
-          icon: Icons.refresh,
+          icon: GitDesktopIcons.refresh,
           enabled: !disabledActions.contains(RepositoryAction.refresh),
         ),
       ];
@@ -1463,7 +1467,7 @@ class _RefsNavigation extends StatelessWidget {
         _RefContextMenuItem(
           action: RepositoryRefContextAction.refresh,
           label: '刷新仓库',
-          icon: Icons.refresh,
+          icon: GitDesktopIcons.refresh,
           enabled: !disabledActions.contains(RepositoryAction.refresh),
         ),
       ];
@@ -1473,7 +1477,7 @@ class _RefsNavigation extends StatelessWidget {
         _RefContextMenuItem(
           action: RepositoryRefContextAction.createStash,
           label: '贮藏当前改动',
-          icon: Icons.inventory_2_outlined,
+          icon: GitDesktopIcons.stash,
           enabled:
               !isBusy &&
               !disabledActions.contains(RepositoryAction.stash) &&
@@ -1486,13 +1490,13 @@ class _RefsNavigation extends StatelessWidget {
         _RefContextMenuItem(
           action: RepositoryRefContextAction.fetchOrigin,
           label: '获取 origin',
-          icon: Icons.sync,
+          icon: GitDesktopIcons.fetch,
           enabled: canFetch,
         ),
         _RefContextMenuItem(
           action: RepositoryRefContextAction.refresh,
           label: '刷新仓库',
-          icon: Icons.refresh,
+          icon: GitDesktopIcons.refresh,
           enabled: !disabledActions.contains(RepositoryAction.refresh),
         ),
       ],
@@ -1500,39 +1504,39 @@ class _RefsNavigation extends StatelessWidget {
         _RefContextMenuItem(
           action: RepositoryRefContextAction.fetchOrigin,
           label: '获取 origin',
-          icon: Icons.sync,
+          icon: GitDesktopIcons.fetch,
           enabled: canFetch,
         ),
         _RefContextMenuItem(
           action: RepositoryRefContextAction.pullCurrentBranch,
           label: '拉取当前分支',
-          icon: Icons.south,
+          icon: GitDesktopIcons.pull,
           enabled: canPull,
         ),
         _RefContextMenuItem(
           action: RepositoryRefContextAction.pushCurrentBranch,
           label: '推送当前分支',
-          icon: Icons.north,
+          icon: GitDesktopIcons.push,
           enabled: canPush,
         ),
         const _RefContextMenuItem.divider(),
         _RefContextMenuItem(
           action: RepositoryRefContextAction.createBranchFromReference,
           label: '从此分支创建新分支',
-          icon: Icons.call_split,
+          icon: GitDesktopIcons.branch,
           enabled: canCreate,
         ),
         _RefContextMenuItem(
           action: RepositoryRefContextAction.renameLocalBranch,
           label: '重命名此分支',
-          icon: Icons.drive_file_rename_outline,
+          icon: GitDesktopIcons.rename,
           enabled: canManageLocalBranch,
         ),
         const _RefContextMenuItem.divider(),
         _RefContextMenuItem(
           action: RepositoryRefContextAction.refresh,
           label: '刷新仓库',
-          icon: Icons.refresh,
+          icon: GitDesktopIcons.refresh,
           enabled: !disabledActions.contains(RepositoryAction.refresh),
         ),
       ],
@@ -1540,39 +1544,39 @@ class _RefsNavigation extends StatelessWidget {
         _RefContextMenuItem(
           action: RepositoryRefContextAction.createBranchFromReference,
           label: '从此分支创建新分支',
-          icon: Icons.call_split,
+          icon: GitDesktopIcons.branch,
           enabled: canCreate,
         ),
         _RefContextMenuItem(
           action: RepositoryRefContextAction.renameLocalBranch,
           label: '重命名分支',
-          icon: Icons.drive_file_rename_outline,
+          icon: GitDesktopIcons.rename,
           enabled: canManageLocalBranch,
         ),
         _RefContextMenuItem(
           action: RepositoryRefContextAction.deleteLocalBranch,
           label: '删除分支',
-          icon: Icons.delete_outline,
+          icon: GitDesktopIcons.delete,
           enabled: canManageLocalBranch,
         ),
         const _RefContextMenuItem.divider(),
         _RefContextMenuItem(
           action: RepositoryRefContextAction.checkout,
           label: '切换到此分支',
-          icon: Icons.swap_horiz,
+          icon: GitDesktopIcons.checkout,
           enabled: canSwitch,
         ),
         _RefContextMenuItem(
           action: RepositoryRefContextAction.mergeIntoCurrent,
           label: '合并到当前分支',
-          icon: Icons.merge_type,
+          icon: GitDesktopIcons.merge,
           enabled: canMerge,
         ),
         const _RefContextMenuItem.divider(),
         _RefContextMenuItem(
           action: RepositoryRefContextAction.refresh,
           label: '刷新仓库',
-          icon: Icons.refresh,
+          icon: GitDesktopIcons.refresh,
           enabled: !disabledActions.contains(RepositoryAction.refresh),
         ),
       ],
@@ -1580,20 +1584,20 @@ class _RefsNavigation extends StatelessWidget {
         _RefContextMenuItem(
           action: RepositoryRefContextAction.checkout,
           label: '创建本地跟踪分支并切换',
-          icon: Icons.download_outlined,
+          icon: GitDesktopIcons.checkout,
           enabled: canSwitch,
         ),
         _RefContextMenuItem(
           action: RepositoryRefContextAction.fetchOrigin,
           label: remoteName == null ? '获取远端' : '获取 $remoteName',
-          icon: Icons.sync,
+          icon: GitDesktopIcons.fetch,
           enabled: canFetch,
         ),
         const _RefContextMenuItem.divider(),
         _RefContextMenuItem(
           action: RepositoryRefContextAction.refresh,
           label: '刷新仓库',
-          icon: Icons.refresh,
+          icon: GitDesktopIcons.refresh,
           enabled: !disabledActions.contains(RepositoryAction.refresh),
         ),
       ],
@@ -1601,25 +1605,25 @@ class _RefsNavigation extends StatelessWidget {
         _RefContextMenuItem(
           action: RepositoryRefContextAction.fetchOrigin,
           label: '从 ${ref.label} 获取',
-          icon: Icons.sync,
+          icon: GitDesktopIcons.fetch,
           enabled: canFetch,
         ),
         _RefContextMenuItem(
           action: RepositoryRefContextAction.pullCurrentBranch,
           label: '从 ${ref.label} 拉取…',
-          icon: Icons.south,
+          icon: GitDesktopIcons.pull,
           enabled: canPull,
         ),
         _RefContextMenuItem(
           action: RepositoryRefContextAction.pushCurrentBranch,
           label: '推送到 ${ref.label}…',
-          icon: Icons.north,
+          icon: GitDesktopIcons.push,
           enabled: canPush,
         ),
         _RefContextMenuItem(
           action: RepositoryRefContextAction.removeRemote,
           label: '移除 ${ref.label}',
-          icon: Icons.remove_circle_outline,
+          icon: GitDesktopIcons.removeCircle,
           enabled: canManageRemote,
         ),
       ],
@@ -1627,13 +1631,13 @@ class _RefsNavigation extends StatelessWidget {
         _RefContextMenuItem(
           action: RepositoryRefContextAction.manageStashes,
           label: '管理贮藏',
-          icon: Icons.inventory_2_outlined,
+          icon: GitDesktopIcons.stash,
           enabled: !disabledActions.contains(RepositoryAction.refresh),
         ),
         _RefContextMenuItem(
           action: RepositoryRefContextAction.refresh,
           label: '刷新仓库',
-          icon: Icons.refresh,
+          icon: GitDesktopIcons.refresh,
           enabled: !disabledActions.contains(RepositoryAction.refresh),
         ),
       ],
@@ -1641,7 +1645,7 @@ class _RefsNavigation extends StatelessWidget {
         _RefContextMenuItem(
           action: RepositoryRefContextAction.refresh,
           label: '刷新仓库',
-          icon: Icons.refresh,
+          icon: GitDesktopIcons.refresh,
           enabled: !disabledActions.contains(RepositoryAction.refresh),
         ),
       ],
@@ -1690,12 +1694,12 @@ String _refKindLabel(RepositoryRefKind kind) {
 /// English: Returns the navigation icon associated with a ref type.
 IconData _refKindIcon(RepositoryRefKind kind) {
   return switch (kind) {
-    RepositoryRefKind.workspace => Icons.edit_note,
-    RepositoryRefKind.localBranch => Icons.call_split,
-    RepositoryRefKind.remote => Icons.cloud_outlined,
-    RepositoryRefKind.remoteBranch => Icons.cloud_outlined,
-    RepositoryRefKind.tag => Icons.sell_outlined,
-    RepositoryRefKind.stash => Icons.inventory_2_outlined,
+    RepositoryRefKind.workspace => GitDesktopIcons.workspace,
+    RepositoryRefKind.localBranch => GitDesktopIcons.branch,
+    RepositoryRefKind.remote => GitDesktopIcons.remote,
+    RepositoryRefKind.remoteBranch => GitDesktopIcons.remote,
+    RepositoryRefKind.tag => GitDesktopIcons.tag,
+    RepositoryRefKind.stash => GitDesktopIcons.stash,
   };
 }
 
@@ -1923,8 +1927,8 @@ class _RemoteDirectoryTileState extends State<_RemoteDirectoryTile> {
                   children: [
                     Icon(
                       _isExpanded
-                          ? Icons.keyboard_arrow_down
-                          : Icons.keyboard_arrow_right,
+                          ? GitDesktopIcons.chevronDown
+                          : GitDesktopIcons.chevronRight,
                       size: 16,
                       color: isSelected
                           ? colors.onSecondaryContainer
@@ -1992,16 +1996,16 @@ class _RefDirectoryTileState extends State<_RefDirectoryTile> {
                   children: [
                     Icon(
                       _isExpanded
-                          ? Icons.keyboard_arrow_down
-                          : Icons.keyboard_arrow_right,
+                          ? GitDesktopIcons.chevronDown
+                          : GitDesktopIcons.chevronRight,
                       size: 16,
                       color: colors.onSurfaceVariant,
                     ),
                     const SizedBox(width: 2),
                     Icon(
                       _isExpanded
-                          ? Icons.folder_open_outlined
-                          : Icons.folder_outlined,
+                          ? GitDesktopIcons.folderOpen
+                          : GitDesktopIcons.folder,
                       size: 15,
                       color: colors.onSurfaceVariant,
                     ),
@@ -2217,7 +2221,7 @@ class _RefTile extends StatelessWidget {
                           Icon(
                             key: ValueKey<String>('ref-nav-icon:${ref.id}'),
                             ref.isCurrent
-                                ? Icons.radio_button_checked
+                                ? GitDesktopIcons.head
                                 : _refKindIcon(ref.kind),
                             size: 15,
                             color:
@@ -2529,7 +2533,7 @@ class _HistoryPaneState extends State<_HistoryPane> {
           if (widget.showPaneHeader)
             _PaneHeader(
               title: '历史',
-              icon: Icons.history,
+              icon: GitDesktopIcons.history,
               trailing: '${commits.length} 个提交',
             ),
           Expanded(
@@ -2560,7 +2564,7 @@ class _HistoryPaneState extends State<_HistoryPane> {
                     Expanded(
                       child: historyRowCount == 0 && !showLoadMoreRow
                           ? const _PaneEmptyState(
-                              icon: Icons.commit,
+                              icon: GitDesktopIcons.commit,
                               title: '暂无提交',
                               message: '空仓库的首次提交会显示在这里。',
                             )
@@ -3466,7 +3470,7 @@ class _CommitRow extends StatelessWidget {
                             child: Padding(
                               padding: const EdgeInsets.only(right: 5),
                               child: Icon(
-                                Icons.merge,
+                                GitDesktopIcons.merge,
                                 size: 13,
                                 color: colors.onSurfaceVariant,
                               ),
@@ -3960,7 +3964,7 @@ class _RefLabel extends StatelessWidget {
         ),
         localForeground,
         localColor,
-        Icons.call_split,
+        GitDesktopIcons.branch,
       ),
       _CommitRefKind.localBranch => (
         Color.alphaBlend(
@@ -3969,25 +3973,25 @@ class _RefLabel extends StatelessWidget {
         ),
         localForeground,
         localColor,
-        Icons.call_split,
+        GitDesktopIcons.branch,
       ),
       _CommitRefKind.remoteBranch => (
         tokens.refRemoteBg,
         tokens.refRemoteFg,
         tokens.refRemoteFg,
-        Icons.cloud_outlined,
+        GitDesktopIcons.remote,
       ),
       _CommitRefKind.tag => (
         tokens.refTagBg,
         tokens.refTagFg,
         tokens.refTagFg,
-        Icons.sell_outlined,
+        GitDesktopIcons.tag,
       ),
       _CommitRefKind.head => (
         tokens.warningSoft,
         tokens.warning,
         tokens.warning,
-        Icons.sell_outlined,
+        GitDesktopIcons.detachedHead,
       ),
     };
     return Container(
@@ -4203,7 +4207,7 @@ class _CommitChangesPaneState extends State<_CommitChangesPane> {
         children: [
           _PaneHeader(
             title: widget.title,
-            icon: Icons.difference_outlined,
+            icon: GitDesktopIcons.diff,
             trailing: repository.isCommitLoading
                 ? '正在读取…'
                 : '${files.length} 个文件',
@@ -4295,7 +4299,7 @@ class _CommitFileList extends StatelessWidget {
   Widget build(BuildContext context) {
     if (files.isEmpty) {
       return const _PaneEmptyState(
-        icon: Icons.check_circle_outline,
+        icon: GitDesktopIcons.success,
         title: '没有文件改动',
         message: '此提交没有可显示的文件差异。',
       );
@@ -4584,7 +4588,7 @@ class _ChangesPaneState extends State<_ChangesPane> {
         children: [
           _PaneHeader(
             title: '文件状态',
-            icon: Icons.difference_outlined,
+            icon: GitDesktopIcons.diff,
             isBusy: repository.isWorkingTreeBusy,
             trailing:
                 '${repository.stagedChangeCount} 已暂存 · ${repository.unstagedChangeCount} 未暂存',
@@ -4804,7 +4808,7 @@ class _WorkspaceChangesView extends StatelessWidget {
                 onTap: onCommit,
                 decoration: const InputDecoration(
                   hintText: '提交信息',
-                  prefixIcon: Icon(Icons.person_outline, size: 19),
+                  prefixIcon: Icon(GitDesktopIcons.person, size: 19),
                   isDense: true,
                   border: OutlineInputBorder(),
                 ),
@@ -5015,7 +5019,7 @@ class _ChangeListState extends State<_ChangeList> {
   Widget build(BuildContext context) {
     if (widget.changes.isEmpty) {
       return const _PaneEmptyState(
-        icon: Icons.task_alt,
+        icon: GitDesktopIcons.success,
         title: '工作区干净',
         message: '没有需要提交的文件改动。',
       );
@@ -5640,7 +5644,7 @@ class _ChangeTile extends StatelessWidget {
             change.isActionEnabled &&
             onConflictAction != null)
           SubmenuButton(
-            leadingIcon: const Icon(Icons.merge_type, size: 18),
+            leadingIcon: const Icon(GitDesktopIcons.merge, size: 18),
             menuChildren: _conflictMenuChildren(),
             child: const Text('解决冲突'),
           ),
@@ -5793,14 +5797,14 @@ class _DiffPreview extends StatelessWidget {
     final ColorScheme colors = Theme.of(context).colorScheme;
     if (diff.path == null) {
       return const _PaneEmptyState(
-        icon: Icons.article_outlined,
+        icon: GitDesktopIcons.file,
         title: '选择文件以查看差异',
         message: '差异内容将在此处显示。',
       );
     }
     if (diff.isBinary || diff.isTooLarge) {
       return _PaneEmptyState(
-        icon: diff.isBinary ? Icons.data_object : Icons.warning_amber,
+        icon: diff.isBinary ? GitDesktopIcons.binary : GitDesktopIcons.warning,
         title: diff.isBinary ? '二进制文件' : '文件过大',
         message:
             diff.notice ??
@@ -5829,7 +5833,7 @@ class _DiffPreview extends StatelessWidget {
                     borderRadius: BorderRadius.circular(GitDesktopRadius.xs),
                     child: const Padding(
                       padding: EdgeInsets.symmetric(horizontal: 3),
-                      child: Icon(Icons.arrow_back, size: 15),
+                      child: Icon(GitDesktopIcons.arrowLeft, size: 15),
                     ),
                   ),
                 ),
@@ -5851,7 +5855,7 @@ class _DiffPreview extends StatelessWidget {
         Expanded(
           child: diff.lines.isEmpty
               ? const _PaneEmptyState(
-                  icon: Icons.horizontal_rule,
+                  icon: GitDesktopIcons.file,
                   title: '没有文本差异',
                   message: 'Git 没有返回可显示的补丁。',
                 )
@@ -6048,11 +6052,11 @@ class _CommitDetailsPane extends StatelessWidget {
       color: Theme.of(context).colorScheme.surfaceContainerLowest,
       child: Column(
         children: [
-          const _PaneHeader(title: '提交详情', icon: Icons.info_outline),
+          const _PaneHeader(title: '提交详情', icon: GitDesktopIcons.info),
           Expanded(
             child: details == null
                 ? const _PaneEmptyState(
-                    icon: Icons.commit,
+                    icon: GitDesktopIcons.commit,
                     title: '选择一个提交',
                     message: '作者、提交信息和统计会显示在这里。',
                   )
@@ -6132,17 +6136,17 @@ class _CommitDetailsContent extends StatelessWidget {
             runSpacing: 6,
             children: [
               _StatLabel(
-                icon: Icons.description_outlined,
+                icon: GitDesktopIcons.file,
                 value: '${details.changedFiles} 个文件',
                 color: colors.onSurfaceVariant,
               ),
               _StatLabel(
-                icon: Icons.add,
+                icon: GitDesktopIcons.add,
                 value: '+${details.additions}',
                 color: GitDesktopColors.of(context).gitAdded,
               ),
               _StatLabel(
-                icon: Icons.remove,
+                icon: GitDesktopIcons.remove,
                 value: '−${details.deletions}',
                 color: GitDesktopColors.of(context).gitDeleted,
               ),
@@ -6324,8 +6328,8 @@ class _TabbedInspector extends StatelessWidget {
         _DenseTabBar<_InspectorTab>(
           selected: selectedTab,
           tabs: const {
-            _InspectorTab.changes: ('文件状态', Icons.difference_outlined),
-            _InspectorTab.details: ('提交详情', Icons.info_outline),
+            _InspectorTab.changes: ('文件状态', GitDesktopIcons.diff),
+            _InspectorTab.details: ('提交详情', GitDesktopIcons.info),
           },
           onSelected: onTabChanged,
         ),
@@ -6382,13 +6386,13 @@ class _CompactPaneSwitcher extends StatelessWidget {
     return _DenseTabBar<_CompactPane>(
       selected: selected,
       tabs: {
-        _CompactPane.refs: const ('引用', Icons.account_tree_outlined),
-        _CompactPane.history: const ('历史', Icons.history),
+        _CompactPane.refs: const ('引用', GitDesktopIcons.branch),
+        _CompactPane.history: const ('历史', GitDesktopIcons.history),
         _CompactPane.changes: (
           changeCount > 0 ? '改动 $changeCount' : '改动',
-          Icons.difference_outlined,
+          GitDesktopIcons.diff,
         ),
-        _CompactPane.details: const ('详情', Icons.info_outline),
+        _CompactPane.details: const ('详情', GitDesktopIcons.info),
       },
       onSelected: onSelected,
     );
@@ -6657,8 +6661,8 @@ class _RepositoryStatusBar extends StatelessWidget {
             ] else
               Icon(
                 data.hasWarnings
-                    ? Icons.warning_amber_rounded
-                    : Icons.check_circle_outline,
+                    ? GitDesktopIcons.warning
+                    : GitDesktopIcons.success,
                 size: 14,
                 color: data.hasWarnings
                     ? colors.error
@@ -6678,7 +6682,7 @@ class _RepositoryStatusBar extends StatelessWidget {
                 onPressed: onAction == null
                     ? null
                     : () => onAction!(RepositoryAction.showOperationLog),
-                icon: const Icon(Icons.receipt_long_outlined, size: 17),
+                icon: const Icon(GitDesktopIcons.log, size: 17),
                 tooltip: '查看操作日志',
                 visualDensity: VisualDensity.compact,
               ),
@@ -6740,7 +6744,7 @@ class _HistorySplitBar extends StatelessWidget {
               child: Row(
                 children: [
                   Icon(
-                    Icons.drag_handle,
+                    GitDesktopIcons.dragPane,
                     size: 16,
                     color: colors.onSurfaceVariant,
                   ),
@@ -6885,24 +6889,24 @@ class _NoRepositoryView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return _StandaloneStateView(
-      icon: Icons.account_tree_outlined,
+      icon: GitDesktopIcons.repository,
       title: data.title ?? '开始使用 Git 仓库',
       message: data.message ?? '打开现有仓库、克隆远端项目，或创建一个新仓库。',
       actions: [
         _StateAction(
           label: '打开仓库',
-          icon: Icons.folder_open,
+          icon: GitDesktopIcons.folderOpen,
           action: RepositoryAction.openRepository,
           primary: true,
         ),
         _StateAction(
           label: '克隆仓库',
-          icon: Icons.download_outlined,
+          icon: GitDesktopIcons.folderClone,
           action: RepositoryAction.cloneRepository,
         ),
         _StateAction(
           label: '初始化仓库',
-          icon: Icons.create_new_folder_outlined,
+          icon: GitDesktopIcons.folderAdd,
           action: RepositoryAction.initializeRepository,
         ),
       ],
@@ -7069,7 +7073,7 @@ class _LoadingSkeletonToolbar extends StatelessWidget {
             OutlinedButton.icon(
               key: const ValueKey<String>('loading-skeleton-cancel'),
               onPressed: onCancel,
-              icon: const Icon(Icons.close, size: 16),
+              icon: const Icon(GitDesktopIcons.close, size: 16),
               label: const Text('取消克隆'),
             )
           else ...[
@@ -7384,20 +7388,20 @@ class _ErrorView extends StatelessWidget {
   Widget build(BuildContext context) {
     final String technicalDetails = data.technicalDetails?.trim() ?? '';
     return _StandaloneStateView(
-      icon: Icons.error_outline,
+      icon: GitDesktopIcons.error,
       title: data.title ?? '无法打开仓库',
       message: data.message ?? '读取仓库时发生错误。',
       details: technicalDetails.isEmpty ? null : technicalDetails,
       actions: const [
         _StateAction(
           label: '重试',
-          icon: Icons.refresh,
+          icon: GitDesktopIcons.refresh,
           action: RepositoryAction.retry,
           primary: true,
         ),
         _StateAction(
           label: '选择其他仓库',
-          icon: Icons.folder_open,
+          icon: GitDesktopIcons.folderOpen,
           action: RepositoryAction.openRepository,
         ),
       ],
@@ -7595,7 +7599,7 @@ class _StaleDataErrorBanner extends StatelessWidget {
           child: Row(
             children: [
               Icon(
-                Icons.error_outline,
+                GitDesktopIcons.error,
                 size: 17,
                 color: colors.onErrorContainer,
               ),

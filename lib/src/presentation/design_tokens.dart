@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+export 'design_icons.dart';
+
 // GENERATED from the Git Desktop design system tokens (tokens.json).
 // 由 Git Desktop 设计规范 tokens.json 生成；修改值时请同步更新设计规范页面。
 

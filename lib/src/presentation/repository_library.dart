@@ -160,7 +160,7 @@ class _RepositoryLibraryPageState extends State<RepositoryLibraryPage> {
                                       height: 36,
                                     ),
                                 prefixIcon: const Center(
-                                  child: Icon(Icons.search, size: 19),
+                                  child: Icon(GitDesktopIcons.search, size: 19),
                                 ),
                                 border: const OutlineInputBorder(),
                               ),
@@ -181,21 +181,21 @@ class _RepositoryLibraryPageState extends State<RepositoryLibraryPage> {
                         message: '打开本地仓库',
                         child: IconButton(
                           onPressed: widget.onOpenRepository,
-                          icon: const Icon(Icons.folder_open_outlined),
+                          icon: const Icon(GitDesktopIcons.folderOpen),
                         ),
                       ),
                       Tooltip(
                         message: '克隆远端仓库',
                         child: IconButton(
                           onPressed: widget.onCloneRepository,
-                          icon: const Icon(Icons.download_outlined),
+                          icon: const Icon(GitDesktopIcons.folderClone),
                         ),
                       ),
                       Tooltip(
                         message: '初始化新仓库',
                         child: IconButton(
                           onPressed: widget.onInitializeRepository,
-                          icon: const Icon(Icons.create_new_folder_outlined),
+                          icon: const Icon(GitDesktopIcons.folderAdd),
                         ),
                       ),
                       if (widget.trailing != null) ...[
@@ -348,7 +348,7 @@ class _RepositoryLibraryGroup extends StatelessWidget {
               message: '拖动以排序',
               child: Padding(
                 padding: EdgeInsets.all(8),
-                child: Icon(Icons.drag_indicator_outlined, size: 18),
+                child: Icon(GitDesktopIcons.dragRow, size: 18),
               ),
             ),
           ),
@@ -426,7 +426,7 @@ class _RepositoryLibraryGroupHeader extends StatelessWidget {
       padding: const EdgeInsets.only(left: 8, right: 8, top: 4, bottom: 5),
       child: Row(
         children: [
-          Icon(Icons.folder_outlined, size: 17, color: colors.primary),
+          Icon(GitDesktopIcons.folder, size: 17, color: colors.primary),
           const SizedBox(width: 7),
           Text(
             title,
@@ -694,8 +694,8 @@ class _RepositoryLibraryBranchStatus extends StatelessWidget {
               children: [
                 Icon(
                   repository.isDetached
-                      ? Icons.account_tree_outlined
-                      : Icons.call_split_outlined,
+                      ? GitDesktopIcons.detachedHead
+                      : GitDesktopIcons.branch,
                   size: 14,
                   color: foregroundColor,
                 ),
@@ -789,7 +789,7 @@ class _RepositoryLibraryIconState extends State<_RepositoryLibraryIcon> {
         : colors.onPrimaryContainer;
 
     Widget fallbackIcon() =>
-        Icon(Icons.account_tree_outlined, size: 20, color: foregroundColor);
+        Icon(GitDesktopIcons.repository, size: 20, color: foregroundColor);
 
     return FutureBuilder<bool>(
       future: _hasCustomIcon,
@@ -847,7 +847,7 @@ class _RepositoryDirectoryDropOverlay extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Icon(
-                  Icons.folder_open_outlined,
+                  GitDesktopIcons.folderOpen,
                   color: colors.primary,
                   size: 32,
                 ),
@@ -899,8 +899,8 @@ class _RepositoryLibraryEmptyState extends StatelessWidget {
             children: [
               Icon(
                 hasQuery
-                    ? Icons.search_off_outlined
-                    : Icons.account_tree_outlined,
+                    ? GitDesktopIcons.searchEmpty
+                    : GitDesktopIcons.repository,
                 size: 42,
                 color: colors.onSurfaceVariant,
               ),
@@ -930,17 +930,17 @@ class _RepositoryLibraryEmptyState extends StatelessWidget {
                   children: [
                     FilledButton.icon(
                       onPressed: onOpenRepository,
-                      icon: const Icon(Icons.folder_open_outlined),
+                      icon: const Icon(GitDesktopIcons.folderOpen),
                       label: const Text('打开仓库'),
                     ),
                     OutlinedButton.icon(
                       onPressed: onCloneRepository,
-                      icon: const Icon(Icons.download_outlined),
+                      icon: const Icon(GitDesktopIcons.folderClone),
                       label: const Text('克隆仓库'),
                     ),
                     OutlinedButton.icon(
                       onPressed: onInitializeRepository,
-                      icon: const Icon(Icons.create_new_folder_outlined),
+                      icon: const Icon(GitDesktopIcons.folderAdd),
                       label: const Text('初始化仓库'),
                     ),
                   ],

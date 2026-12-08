@@ -166,7 +166,7 @@ void main() {
 
     final commitIcon = find.descendant(
       of: toolbar,
-      matching: find.byIcon(Icons.check_circle_outline),
+      matching: find.byIcon(GitDesktopIcons.commit),
     );
     final commitLabel = find.descendant(of: toolbar, matching: find.text('提交'));
     expect(

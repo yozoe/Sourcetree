@@ -12,6 +12,7 @@ Git Desktop 是信息密度很高的三栏 macOS Git 客户端。界面本身保
 | 间距 | `GitDesktopSpace` | `s2` `s4` `s6` `s8` `s12` `s16` `s24` `s32`（4px 网格） |
 | 圆角 | `GitDesktopRadius` | `xs` 3、`sm` 5、`md` 8、`lg` 12、`full` 999 |
 | 尺寸 | `GitDesktopSize` | 行高、控件高度、图标尺寸、车道间距与节点大小 |
+| 图标 | `GitDesktopIcons` | 自绘线性图标字体，配合 `Icon` 使用；由 `design_tokens.dart` 一并导出 |
 
 `buildGitDesktopTheme`（`lib/src/app/git_desktop_theme.dart`）把这些 token 映射到 Material
 `ColorScheme`、文字主题和按钮、输入框、菜单、弹窗、提示等组件主题。
@@ -63,7 +64,11 @@ Git Desktop 是信息密度很高的三栏 macOS Git 客户端。界面本身保
 
 - 线性图标，24 单位网格，1.6 线宽，圆角端点；默认 `textMuted`，悬停转 `text`，进行中转 `accent`。
 - 尺寸：`iconSm`（14）用于行和徽标，`iconMd`（16）用于按钮和菜单，`iconLg`（18）用于工具栏。
-- 每个 Git 概念固定一个图标：提交、分支（`Icons.call_split`）、合并（`Icons.merge_type`）、拉取、推送、获取、贮藏（`Icons.inventory_2_outlined`）、标签（`Icons.sell_outlined`）、远端（`Icons.cloud_outlined`）。
+- 唯一来源是 `GitDesktopIcons`（`lib/src/presentation/design_icons.dart`），字形打包在 `fonts/GitDesktopIcons.ttf`。界面代码不直接使用 Material `Icons`。
+- 字体和 Dart 常量都由 `design/render_ui_icons.swift` 生成，不手动修改。新增图标时在脚本列表末尾追加，再运行 `swift design/render_ui_icons.swift [preview.png]`；可选参数会输出预览图。
+- 每个 Git 概念固定一个图标：`commit` 线上节点、`branch` 主线分出、`merge` 两线汇入、`rebase` 移到另一条线顶端、`cherryPick` 取出单个提交、`stash` 收纳盒、`tag` 标签、`remote` 云。
+- 同步类操作靠轮廓区分：`pull` 箭头落到底线，`push` 箭头抵达顶线，`fetch` 云加下箭头，`refresh` 是全套唯一的环形箭头。`history` 用时钟，不带箭头。
+- 工具栏数字角标放在图标右上侧，不遮挡图标主体。
 
 ## 动效
 

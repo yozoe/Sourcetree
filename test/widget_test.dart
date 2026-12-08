@@ -1442,7 +1442,7 @@ void main() {
     expect(
       find.descendant(
         of: find.byKey(const ValueKey<String>('commit-ref-HEAD')),
-        matching: find.byIcon(Icons.sell_outlined),
+        matching: find.byIcon(GitDesktopIcons.detachedHead),
       ),
       findsOneWidget,
     );
@@ -1555,14 +1555,14 @@ void main() {
       expect(
         find.descendant(
           of: find.byKey(const ValueKey<String>('commit-ref-main')),
-          matching: find.byIcon(Icons.call_split),
+          matching: find.byIcon(GitDesktopIcons.branch),
         ),
         findsOneWidget,
       );
       expect(
         find.descendant(
           of: find.byKey(const ValueKey<String>('commit-ref-origin/main')),
-          matching: find.byIcon(Icons.cloud_outlined),
+          matching: find.byIcon(GitDesktopIcons.remote),
         ),
         findsOneWidget,
       );
@@ -1697,11 +1697,14 @@ void main() {
     final tagLabel = find.byKey(const ValueKey<String>('commit-ref-testtag'));
     expect(tagLabel, findsOneWidget);
     expect(
-      find.descendant(of: tagLabel, matching: find.byIcon(Icons.sell_outlined)),
+      find.descendant(of: tagLabel, matching: find.byIcon(GitDesktopIcons.tag)),
       findsOneWidget,
     );
     expect(
-      find.descendant(of: tagLabel, matching: find.byIcon(Icons.call_split)),
+      find.descendant(
+        of: tagLabel,
+        matching: find.byIcon(GitDesktopIcons.branch),
+      ),
       findsNothing,
     );
   });
@@ -1748,14 +1751,14 @@ void main() {
     expect(
       find.descendant(
         of: sameNamedReferences,
-        matching: find.byIcon(Icons.call_split),
+        matching: find.byIcon(GitDesktopIcons.branch),
       ),
       findsOneWidget,
     );
     expect(
       find.descendant(
         of: sameNamedReferences,
-        matching: find.byIcon(Icons.sell_outlined),
+        matching: find.byIcon(GitDesktopIcons.tag),
       ),
       findsOneWidget,
     );

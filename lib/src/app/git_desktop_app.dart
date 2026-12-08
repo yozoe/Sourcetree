@@ -1855,13 +1855,13 @@ class _RepositoryWorkspaceScreenState
   /// English: Selects the status icon used for an operation in the log list.
   IconData _operationIcon(RepositoryOperationOutcome outcome) =>
       switch (outcome) {
-        RepositoryOperationOutcome.running => Icons.sync,
-        RepositoryOperationOutcome.succeeded => Icons.check_circle_outline,
-        RepositoryOperationOutcome.cancelled => Icons.cancel_outlined,
-        RepositoryOperationOutcome.failed => Icons.error_outline,
+        RepositoryOperationOutcome.running => GitDesktopIcons.running,
+        RepositoryOperationOutcome.succeeded => GitDesktopIcons.success,
+        RepositoryOperationOutcome.cancelled => GitDesktopIcons.cancel,
+        RepositoryOperationOutcome.failed => GitDesktopIcons.error,
         RepositoryOperationOutcome.partiallySucceeded =>
-          Icons.warning_amber_outlined,
-        RepositoryOperationOutcome.uncertain => Icons.help_outline,
+          GitDesktopIcons.warning,
+        RepositoryOperationOutcome.uncertain => GitDesktopIcons.help,
       };
 
   /// 中文：将操作开始时间与已用时格式化为日志副标题；未完成的操作显示进行中。
@@ -2653,7 +2653,7 @@ class _RepositoryWorkspaceScreenState
               ),
               FilledButton.icon(
                 onPressed: () => Navigator.of(context).pop(true),
-                icon: const Icon(Icons.delete_outline),
+                icon: const Icon(GitDesktopIcons.delete),
                 label: const Text('删除分支'),
               ),
             ],
@@ -2781,7 +2781,7 @@ class _RepositoryWorkspaceScreenState
             itemBuilder: (BuildContext context, int index) {
               final source = sourceBranches[index];
               return ListTile(
-                leading: const Icon(Icons.call_split),
+                leading: const Icon(GitDesktopIcons.branch),
                 title: Text(source),
                 subtitle: Text('合并 $source 到 $currentBranch'),
                 onTap: () => Navigator.of(context).pop(source),
@@ -2827,7 +2827,7 @@ class _RepositoryWorkspaceScreenState
           ),
           FilledButton.icon(
             onPressed: () => Navigator.of(context).pop(true),
-            icon: const Icon(Icons.merge_type),
+            icon: const Icon(GitDesktopIcons.merge),
             label: const Text('合并'),
           ),
         ],
@@ -2873,7 +2873,7 @@ class _RepositoryWorkspaceScreenState
           ),
           FilledButton.icon(
             onPressed: () => Navigator.of(context).pop(true),
-            icon: const Icon(Icons.call_split),
+            icon: const Icon(GitDesktopIcons.rebase),
             label: const Text('开始变基'),
           ),
         ],
@@ -3093,7 +3093,7 @@ class _RepositoryWorkspaceScreenState
           ),
           FilledButton.icon(
             onPressed: () => Navigator.of(context).pop(true),
-            icon: const Icon(Icons.undo),
+            icon: const Icon(GitDesktopIcons.revert),
             label: const Text('回滚提交'),
           ),
         ],
@@ -3144,7 +3144,7 @@ class _RepositoryWorkspaceScreenState
           ),
           FilledButton.icon(
             onPressed: () => Navigator.of(context).pop(true),
-            icon: const Icon(Icons.content_copy),
+            icon: const Icon(GitDesktopIcons.cherryPick),
             label: const Text('遴选'),
           ),
         ],
@@ -3403,7 +3403,7 @@ class _RepositoryWorkspaceScreenState
           ),
           FilledButton.icon(
             onPressed: () => Navigator.of(context).pop(true),
-            icon: const Icon(Icons.merge_type),
+            icon: const Icon(GitDesktopIcons.merge),
             label: const Text('合并'),
           ),
         ],
@@ -3711,7 +3711,7 @@ class _RepositoryWorkspaceScreenState
                   backgroundColor: Theme.of(context).colorScheme.error,
                   foregroundColor: Theme.of(context).colorScheme.onError,
                 ),
-                icon: const Icon(Icons.delete_outline),
+                icon: const Icon(GitDesktopIcons.delete),
                 label: const Text('删除标签'),
               ),
             ],
@@ -3771,7 +3771,7 @@ class _RepositoryWorkspaceScreenState
           ),
           FilledButton.icon(
             onPressed: () => Navigator.of(context).pop(true),
-            icon: const Icon(Icons.remove_circle_outline),
+            icon: const Icon(GitDesktopIcons.removeCircle),
             label: const Text('移除远端'),
           ),
         ],
@@ -3808,7 +3808,7 @@ class _RepositoryWorkspaceScreenState
           ),
           FilledButton.icon(
             onPressed: () => Navigator.of(context).pop(true),
-            icon: const Icon(Icons.swap_horiz),
+            icon: const Icon(GitDesktopIcons.checkout),
             label: const Text('切换'),
           ),
         ],
@@ -3854,7 +3854,7 @@ class _RepositoryWorkspaceScreenState
           ),
           FilledButton.icon(
             onPressed: () => Navigator.of(context).pop(true),
-            icon: const Icon(Icons.download_outlined),
+            icon: const Icon(GitDesktopIcons.checkout),
             label: const Text('创建并切换'),
           ),
         ],
@@ -5655,10 +5655,9 @@ final class _RepositoryCheckoutDialogState
       for (final target in group) {
         final selected = target.id == _selectedTargetId;
         final icon = switch (target.kind) {
-          _RepositoryCheckoutTargetKind.localBranch => Icons.call_split,
-          _RepositoryCheckoutTargetKind.remoteBranch =>
-            Icons.cloud_download_outlined,
-          _RepositoryCheckoutTargetKind.commit => Icons.commit,
+          _RepositoryCheckoutTargetKind.localBranch => GitDesktopIcons.branch,
+          _RepositoryCheckoutTargetKind.remoteBranch => GitDesktopIcons.remote,
+          _RepositoryCheckoutTargetKind.commit => GitDesktopIcons.commit,
         };
         rows.add(
           ListTile(
@@ -5679,7 +5678,9 @@ final class _RepositoryCheckoutDialogState
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
-            trailing: selected ? const Icon(Icons.check, size: 18) : null,
+            trailing: selected
+                ? const Icon(GitDesktopIcons.check, size: 18)
+                : null,
             onTap: target.isEnabled
                 ? () => setState(() => _selectedTargetId = target.id)
                 : null,
@@ -5717,7 +5718,7 @@ final class _RepositoryCheckoutDialogState
               autofocus: true,
               decoration: const InputDecoration(
                 isDense: true,
-                prefixIcon: Icon(Icons.search, size: 18),
+                prefixIcon: Icon(GitDesktopIcons.search, size: 18),
                 labelText: '搜索分支或提交',
               ),
               onChanged: (value) => setState(() => _query = value),
@@ -5753,7 +5754,7 @@ final class _RepositoryCheckoutDialogState
           onPressed: selectedTarget?.isEnabled == true
               ? () => Navigator.of(context).pop(selectedTarget)
               : null,
-          icon: const Icon(Icons.swap_horiz),
+          icon: const Icon(GitDesktopIcons.checkout),
           label: const Text('继续'),
         ),
       ],
@@ -5889,7 +5890,7 @@ final class _RepositoryReviewDialogState
                 color: colors.surfaceContainerHigh,
                 child: Row(
                   children: [
-                    const Icon(Icons.rate_review_outlined, size: 19),
+                    const Icon(GitDesktopIcons.review, size: 19),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
@@ -5899,7 +5900,7 @@ final class _RepositoryReviewDialogState
                     ),
                     IconButton(
                       tooltip: '关闭',
-                      icon: const Icon(Icons.close, size: 19),
+                      icon: const Icon(GitDesktopIcons.close, size: 19),
                       onPressed: () => Navigator.of(context).pop(),
                     ),
                   ],
@@ -6013,7 +6014,7 @@ final class _RepositoryReviewDialogState
     final target = _selectedTarget;
     if (target == null) {
       return const _FileHistoryMessage(
-        icon: Icons.touch_app_outlined,
+        icon: GitDesktopIcons.select,
         title: '选择文件',
         message: '从左侧选择文件以审查其差异。',
       );
@@ -6023,7 +6024,7 @@ final class _RepositoryReviewDialogState
     }
     if (_error != null) {
       return _FileHistoryMessage(
-        icon: Icons.error_outline,
+        icon: GitDesktopIcons.error,
         title: '无法读取差异',
         message: _error.toString(),
       );
@@ -6031,7 +6032,7 @@ final class _RepositoryReviewDialogState
     final diff = _loadedDiffs[target.id];
     if (diff == null || diff.text.isEmpty) {
       return const _FileHistoryMessage(
-        icon: Icons.difference_outlined,
+        icon: GitDesktopIcons.diff,
         title: '没有可显示的文本差异',
         message: '文件可能是二进制内容，或当前来源中没有文本改动。',
       );
@@ -6233,7 +6234,7 @@ final class _FileHistoryDialogState extends State<_FileHistoryDialog> {
                 color: colors.surfaceContainerHigh,
                 child: Row(
                   children: [
-                    const Icon(Icons.history, size: 19),
+                    const Icon(GitDesktopIcons.history, size: 19),
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
@@ -6245,7 +6246,7 @@ final class _FileHistoryDialogState extends State<_FileHistoryDialog> {
                     ),
                     IconButton(
                       tooltip: '关闭',
-                      icon: const Icon(Icons.close, size: 19),
+                      icon: const Icon(GitDesktopIcons.close, size: 19),
                       onPressed: () => Navigator.of(context).pop(),
                     ),
                   ],
@@ -6297,7 +6298,7 @@ final class _FileHistoryDialogState extends State<_FileHistoryDialog> {
     }
     if (_historyError != null) {
       return _FileHistoryMessage(
-        icon: Icons.error_outline,
+        icon: GitDesktopIcons.error,
         title: '无法读取修改日志',
         message: _historyError.toString(),
       );
@@ -6305,7 +6306,7 @@ final class _FileHistoryDialogState extends State<_FileHistoryDialog> {
     final history = _history!;
     if (history.isEmpty) {
       return const _FileHistoryMessage(
-        icon: Icons.history_toggle_off_outlined,
+        icon: GitDesktopIcons.history,
         title: '没有匹配的提交',
         message: '当前分支中没有这个文件的已提交修改。',
       );
@@ -6389,7 +6390,7 @@ final class _FileHistoryDialogState extends State<_FileHistoryDialog> {
     final selectedEntry = _selectedEntry;
     if (selectedEntry == null) {
       return const _FileHistoryMessage(
-        icon: Icons.touch_app_outlined,
+        icon: GitDesktopIcons.select,
         title: '选择一个提交',
         message: '从左侧选择提交以查看该文件的修改。',
       );
@@ -6399,7 +6400,7 @@ final class _FileHistoryDialogState extends State<_FileHistoryDialog> {
     }
     if (_detailError != null) {
       return _FileHistoryMessage(
-        icon: Icons.error_outline,
+        icon: GitDesktopIcons.error,
         title: '无法读取提交差异',
         message: _detailError.toString(),
       );
@@ -6408,7 +6409,7 @@ final class _FileHistoryDialogState extends State<_FileHistoryDialog> {
     final diff = _diff;
     if (summary == null || diff == null) {
       return const _FileHistoryMessage(
-        icon: Icons.difference_outlined,
+        icon: GitDesktopIcons.diff,
         title: '没有可显示的文件差异',
         message: '此提交没有可读取的文本差异。',
       );
@@ -6742,7 +6743,7 @@ final class _InteractiveRebaseDialogState
                   key: ValueKey(instruction.objectId),
                   leading: ReorderableDragStartListener(
                     index: index,
-                    child: const Icon(Icons.drag_indicator),
+                    child: const Icon(GitDesktopIcons.dragRow),
                   ),
                   title: Text(
                     instruction.subject.isEmpty
@@ -6787,7 +6788,7 @@ final class _InteractiveRebaseDialogState
         onPressed: _canSubmit
             ? () => Navigator.of(context).pop(_instructions)
             : null,
-        icon: const Icon(Icons.call_split),
+        icon: const Icon(GitDesktopIcons.rebase),
         label: const Text('开始变基'),
       ),
     ],
@@ -6887,7 +6888,7 @@ final class _RepositoryDetailsDialogState
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Icon(Icons.error_outline, size: 32),
+                            const Icon(GitDesktopIcons.error, size: 32),
                             const SizedBox(height: 10),
                             const Text('无法读取仓库详情'),
                             const SizedBox(height: 6),
@@ -6935,7 +6936,7 @@ final class _RepositoryDetailsDialogState
                   radius: 23,
                   backgroundColor: Theme.of(context).colorScheme.primary,
                   child: Icon(
-                    Icons.code_rounded,
+                    GitDesktopIcons.code,
                     color: Theme.of(context).colorScheme.onPrimary,
                   ),
                 ),
@@ -7007,7 +7008,7 @@ final class _RepositoryTrustControl extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
         child: Row(
           children: [
-            const Icon(Icons.shield_outlined, size: 20),
+            const Icon(GitDesktopIcons.shield, size: 20),
             const SizedBox(width: 10),
             const Expanded(
               child: Text(
@@ -7900,10 +7901,7 @@ class _StashManagerDialog extends StatelessWidget {
                   return ListTile(
                     dense: true,
                     contentPadding: const EdgeInsets.symmetric(horizontal: 4),
-                    leading: Icon(
-                      Icons.inventory_2_outlined,
-                      color: colors.primary,
-                    ),
+                    leading: Icon(GitDesktopIcons.stash, color: colors.primary),
                     title: Text(
                       message,
                       maxLines: 1,
@@ -7924,7 +7922,7 @@ class _StashManagerDialog extends StatelessWidget {
                           value: _StashManagerAction.apply,
                           child: ListTile(
                             dense: true,
-                            leading: Icon(Icons.restore_outlined),
+                            leading: Icon(GitDesktopIcons.stashApply),
                             title: Text('恢复并保留'),
                           ),
                         ),
@@ -7932,7 +7930,7 @@ class _StashManagerDialog extends StatelessWidget {
                           value: _StashManagerAction.pop,
                           child: ListTile(
                             dense: true,
-                            leading: Icon(Icons.unarchive_outlined),
+                            leading: Icon(GitDesktopIcons.stashPop),
                             title: Text('恢复并弹出'),
                           ),
                         ),
@@ -7940,7 +7938,7 @@ class _StashManagerDialog extends StatelessWidget {
                           value: _StashManagerAction.drop,
                           child: ListTile(
                             dense: true,
-                            leading: Icon(Icons.delete_outline),
+                            leading: Icon(GitDesktopIcons.delete),
                             title: Text('删除贮藏'),
                           ),
                         ),
@@ -7959,7 +7957,7 @@ class _StashManagerDialog extends StatelessWidget {
           onPressed: () => Navigator.of(
             context,
           ).pop(const _StashManagerResult(_StashManagerAction.create)),
-          icon: const Icon(Icons.add),
+          icon: const Icon(GitDesktopIcons.add),
           label: const Text('创建贮藏'),
         ),
       ],
@@ -8206,7 +8204,7 @@ final class _AddRemoteDialogState extends State<_AddRemoteDialog> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Icon(
-                    Icons.info_outline,
+                    GitDesktopIcons.info,
                     size: 17,
                     color: colors.onSurfaceVariant,
                   ),
@@ -8233,7 +8231,7 @@ final class _AddRemoteDialogState extends State<_AddRemoteDialog> {
         ),
         FilledButton.icon(
           onPressed: _submit,
-          icon: const Icon(Icons.add_link),
+          icon: const Icon(GitDesktopIcons.remoteAdd),
           label: const Text('添加'),
         ),
       ],
@@ -8573,9 +8571,7 @@ class _BranchManagerDialogState extends State<_BranchManagerDialog> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
-              selected
-                  ? Icons.radio_button_checked
-                  : Icons.radio_button_unchecked,
+              selected ? GitDesktopIcons.radioOn : GitDesktopIcons.radioOff,
               size: 18,
               color: selected ? Theme.of(context).colorScheme.primary : null,
             ),
@@ -8625,7 +8621,7 @@ class _BranchManagerDialogState extends State<_BranchManagerDialog> {
                 alignment: Alignment.centerLeft,
                 child: OutlinedButton.icon(
                   onPressed: session.commits.isEmpty ? null : _chooseCommit,
-                  icon: const Icon(Icons.commit, size: 16),
+                  icon: const Icon(GitDesktopIcons.commit, size: 16),
                   label: Text(
                     selectedCommit == null
                         ? '选择提交...'
@@ -8805,7 +8801,7 @@ class _BranchManagerDialogState extends State<_BranchManagerDialog> {
             child: FilledButton.icon(
               key: const ValueKey<String>('branch-manager-delete'),
               onPressed: selectedCount > 0 ? _submit : null,
-              icon: const Icon(Icons.remove_circle_outline, size: 17),
+              icon: const Icon(GitDesktopIcons.delete, size: 17),
               label: const Text('删除分支'),
             ),
           ),
@@ -8846,7 +8842,7 @@ class _BranchManagerDialogState extends State<_BranchManagerDialog> {
                   _modeButton(
                     context,
                     action: _BranchManagerAction.create,
-                    icon: Icons.call_split,
+                    icon: GitDesktopIcons.branch,
                     label: '新建分支',
                     accent: colors.primary,
                   ),
@@ -8854,7 +8850,7 @@ class _BranchManagerDialogState extends State<_BranchManagerDialog> {
                   _modeButton(
                     context,
                     action: _BranchManagerAction.delete,
-                    icon: Icons.remove_circle_outline,
+                    icon: GitDesktopIcons.delete,
                     label: '删除分支',
                     accent: colors.error,
                   ),
@@ -9076,9 +9072,7 @@ class _TagDialogState extends State<_TagDialog> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
-              selected
-                  ? Icons.radio_button_checked
-                  : Icons.radio_button_unchecked,
+              selected ? GitDesktopIcons.radioOn : GitDesktopIcons.radioOff,
               size: 18,
               color: selected ? Theme.of(context).colorScheme.primary : null,
             ),
@@ -9139,7 +9133,7 @@ class _TagDialogState extends State<_TagDialog> {
               padding: const EdgeInsets.only(left: 23, top: 4),
               child: OutlinedButton.icon(
                 onPressed: session.commits.isEmpty ? null : _chooseCommit,
-                icon: const Icon(Icons.commit, size: 16),
+                icon: const Icon(GitDesktopIcons.commit, size: 16),
                 label: Text(
                   _commitLabel(_targetCommitId),
                   overflow: TextOverflow.ellipsis,
@@ -9186,7 +9180,9 @@ class _TagDialogState extends State<_TagDialog> {
               child: Row(
                 children: [
                   Icon(
-                    _showAdvanced ? Icons.expand_more : Icons.chevron_right,
+                    _showAdvanced
+                        ? GitDesktopIcons.chevronDown
+                        : GitDesktopIcons.chevronRight,
                     size: 18,
                   ),
                   const SizedBox(width: 4),
@@ -9223,7 +9219,7 @@ class _TagDialogState extends State<_TagDialog> {
             child: FilledButton.icon(
               key: const ValueKey<String>('tag-dialog-create'),
               onPressed: canSubmit ? _submitCreate : null,
-              icon: const Icon(Icons.sell_outlined, size: 17),
+              icon: const Icon(GitDesktopIcons.tag, size: 17),
               label: const Text('添加标签'),
             ),
           ),
@@ -9296,7 +9292,7 @@ class _TagDialogState extends State<_TagDialog> {
                 backgroundColor: Theme.of(context).colorScheme.error,
                 foregroundColor: Theme.of(context).colorScheme.onError,
               ),
-              icon: const Icon(Icons.delete_outline, size: 17),
+              icon: const Icon(GitDesktopIcons.delete, size: 17),
               label: const Text('删除标签'),
             ),
           ),
@@ -9334,14 +9330,14 @@ class _TagDialogState extends State<_TagDialog> {
                   const Spacer(),
                   _modeButton(
                     mode: _TagDialogMode.create,
-                    icon: Icons.sell_outlined,
+                    icon: GitDesktopIcons.tag,
                     label: '添加标签',
                     color: colors.primary,
                   ),
                   const SizedBox(width: 3),
                   _modeButton(
                     mode: _TagDialogMode.delete,
-                    icon: Icons.delete_outline,
+                    icon: GitDesktopIcons.delete,
                     label: '删除标签',
                     color: colors.error,
                   ),
@@ -9398,7 +9394,7 @@ class _CommitBasePicker extends StatelessWidget {
                   return ListTile(
                     key: ValueKey<String>('branch-base-${commit.objectId}'),
                     dense: true,
-                    leading: const Icon(Icons.commit, size: 18),
+                    leading: const Icon(GitDesktopIcons.commit, size: 18),
                     title: Text(
                       commit.subject.isEmpty ? '（无提交标题）' : commit.subject,
                       maxLines: 1,
@@ -9714,7 +9710,7 @@ class _PushDialogState extends State<_PushDialog> {
                     ),
                     suffixIcon: PopupMenuButton<String>(
                       tooltip: '选择已有远程分支',
-                      icon: const Icon(Icons.unfold_more, size: 17),
+                      icon: const Icon(GitDesktopIcons.chevronUpDown, size: 17),
                       padding: EdgeInsets.zero,
                       onSelected: selected
                           ? (value) {
@@ -10037,7 +10033,7 @@ class _CreateBranchDialogState extends State<_CreateBranchDialog> {
         ),
         FilledButton.icon(
           onPressed: _submit,
-          icon: const Icon(Icons.call_split),
+          icon: const Icon(GitDesktopIcons.branch),
           label: const Text('创建'),
         ),
       ],
@@ -10392,8 +10388,8 @@ class _CommitDialogState extends ConsumerState<_CommitDialog> {
               children: [
                 Icon(
                   title == '已暂存文件'
-                      ? Icons.check_box
-                      : Icons.check_box_outline_blank,
+                      ? GitDesktopIcons.checkboxOn
+                      : GitDesktopIcons.checkboxOff,
                   size: 17,
                   color: title == '已暂存文件'
                       ? colors.primary
@@ -10475,7 +10471,7 @@ class _CommitDialogState extends ConsumerState<_CommitDialog> {
                                 dense: true,
                                 visualDensity: VisualDensity.compact,
                                 leading: const Icon(
-                                  Icons.check_circle_outline,
+                                  GitDesktopIcons.success,
                                   size: 18,
                                 ),
                                 title: Text(
@@ -10573,7 +10569,7 @@ class _CommitDialogState extends ConsumerState<_CommitDialog> {
           onPressed: canSubmit && !isBusy
               ? () => _submit(canSubmit: canSubmit)
               : null,
-          icon: const Icon(Icons.check_circle_outline),
+          icon: const Icon(GitDesktopIcons.commit),
           label: const Text('提交'),
         ),
       ],
@@ -10885,7 +10881,7 @@ class _PullSelect<T> extends StatelessWidget {
           value: value,
           isExpanded: true,
           padding: const EdgeInsets.symmetric(horizontal: 10),
-          icon: const Icon(Icons.unfold_more, size: 18),
+          icon: const Icon(GitDesktopIcons.chevronUpDown, size: 18),
           items: [
             for (final item in items)
               DropdownMenuItem<T>(value: item, child: Text('$item')),

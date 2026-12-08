@@ -253,7 +253,10 @@ class _InternalConflictResolverDialogState
                             onPressed: _canSave
                                 ? () => _useVersion(widget.oursText)
                                 : null,
-                            icon: const Icon(Icons.arrow_downward, size: 16),
+                            icon: const Icon(
+                              GitDesktopIcons.arrowDown,
+                              size: 16,
+                            ),
                             label: Tooltip(
                               message: oursActionLabel,
                               child: Text(
@@ -268,7 +271,10 @@ class _InternalConflictResolverDialogState
                             onPressed: _canSave
                                 ? () => _useVersion(widget.theirsText)
                                 : null,
-                            icon: const Icon(Icons.arrow_downward, size: 16),
+                            icon: const Icon(
+                              GitDesktopIcons.arrowDown,
+                              size: 16,
+                            ),
                             label: Tooltip(
                               message: theirsActionLabel,
                               child: Text(
@@ -342,7 +348,7 @@ class _InternalConflictResolverDialogState
                         ? () =>
                               Navigator.of(context).pop(_resultController.text)
                         : null,
-                    icon: const Icon(Icons.check, size: 17),
+                    icon: const Icon(GitDesktopIcons.check, size: 17),
                     label: const Text('保存并标记为已解决'),
                   ),
                 ],
@@ -373,7 +379,7 @@ class _DialogHeader extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
       child: Row(
         children: [
-          Icon(Icons.compare_arrows, color: theme.colorScheme.primary),
+          Icon(GitDesktopIcons.conflict, color: theme.colorScheme.primary),
           const SizedBox(width: 10),
           Expanded(
             child: Column(
@@ -396,7 +402,7 @@ class _DialogHeader extends StatelessWidget {
           IconButton(
             tooltip: '关闭',
             onPressed: () => Navigator.of(context).pop(),
-            icon: const Icon(Icons.close),
+            icon: const Icon(GitDesktopIcons.close),
           ),
         ],
       ),

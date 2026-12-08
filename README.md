@@ -201,6 +201,8 @@ macOS 启动后首先显示独立的仓库首页，并自动重新打开上次�
 （规则见 `docs/DESIGN_SYSTEM.md`）。界面表面保持安静的冷灰中性色，颜色留给 Git 状态；全局只有
 一个青色强调色（浅色 `#0B7A93`，深色 `#2CC4E0`），用于主按钮、焦点、选中和当前分支。
 
+- 界面图标使用自绘的 `GitDesktopIcons` 线性图标字体，由 `design/render_ui_icons.swift` 生成。“获取”为云加下箭头，
+  “刷新”为环形箭头，每个 Git 概念固定一个图标。
 - 颜色、间距、圆角和尺寸统一来自 `lib/src/presentation/design_tokens.dart`：`GitDesktopColors`
   （浅色/深色两套语义颜色，注册为 `ThemeExtension`）、`GitDesktopSpace`（4px 网格）、
   `GitDesktopRadius`（3/5/8/12px 与全圆）和 `GitDesktopSize`。组件通过

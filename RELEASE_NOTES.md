@@ -4,6 +4,9 @@
 
 ## Unreleased
 
+- 界面图标换成一套自绘的线性图标。“获取”改为云加下箭头，“刷新”保留环形箭头，两者不再相似；提交、分支、合并、变基、遴选和游离 HEAD 各有独立图标，工具栏数字角标不再遮挡图标。
+  A new line icon set replaces the stock icons. Fetch is now a cloud with a down arrow, so it no longer resembles Refresh, and toolbar counts no longer cover their icons.
+
 - 修复从其他应用切回或刷新仓库后，历史视图跳到最新提交并只剩第一页的问题；现在会保留所选提交、文件、Diff 和已加载的历史。
   Keep the selected commit, file, Diff and loaded history when returning from another app or refreshing the repository.
 

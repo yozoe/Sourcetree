@@ -7,6 +7,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as path_utils;
 
+import '../presentation/design_icons.dart';
+
 @immutable
 final class GitDesktopThemePreferences {
   const GitDesktopThemePreferences({required this.mode});
@@ -359,8 +361,8 @@ extension on ThemeMode {
   };
 
   IconData get icon => switch (this) {
-    ThemeMode.system => Icons.brightness_auto_outlined,
-    ThemeMode.light => Icons.light_mode_outlined,
-    ThemeMode.dark => Icons.dark_mode_outlined,
+    ThemeMode.system => GitDesktopIcons.themeSystem,
+    ThemeMode.light => GitDesktopIcons.themeLight,
+    ThemeMode.dark => GitDesktopIcons.themeDark,
   };
 }
