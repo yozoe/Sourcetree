@@ -84,9 +84,12 @@ func drawIcon(size: Int) -> CGImage? {
   context.restoreGState()
 
   // Original "branch out" mark: a main line with two commits and a feature
-  // branch leaving it with vertical tangents, centered on the tile midline.
-  let mainX: CGFloat = 400
-  let branchX: CGFloat = 624
+  // branch leaving it with vertical tangents. The main line is visually heavier
+  // than the branch, so the mark sits 28pt right of its geometric center.
+  // 主线比分支更重，因此图形相对几何中心右移 28pt，以视觉居中。
+  let opticalOffset: CGFloat = 28
+  let mainX: CGFloat = 400 + opticalOffset
+  let branchX: CGFloat = 624 + opticalOffset
   let top = CGPoint(x: mainX, y: 300)
   let bottom = CGPoint(x: mainX, y: 724)
   let tip = CGPoint(x: branchX, y: 400)
