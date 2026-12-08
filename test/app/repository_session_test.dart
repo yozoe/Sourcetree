@@ -774,6 +774,198 @@ void main() {
     expect(refreshed.selectedCommitId, externalCommit);
   });
 
+  test(
+    'keeps the selected commit, file, Diff and loaded pages on foreground refresh',
+    () async {
+      final repository = await GitTestRepository.create();
+      addTearDown(repository.dispose);
+      await repository.writeFile('a.txt', 'a\n');
+      await repository.writeFile('b.txt', 'b\n');
+      final oldest = await repository.commit('Oldest');
+      for (var index = 0; index < 149; index++) {
+        await repository.runGit([
+          'commit',
+          '--allow-empty',
+          '--message',
+          'Commit $index',
+        ]);
+      }
+      final container = ProviderContainer(
+        overrides: [
+          repositoryChangeMonitorProvider.overrideWithValue(
+            RepositoryChangeMonitor(
+              watchDirectory: (_, _) => const Stream<FileSystemEvent>.empty(),
+            ),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      final controller = container.read(repositorySessionProvider.notifier);
+      await controller.enableAutomaticRefresh();
+      await controller.openRepository(repository.workingDirectory.path);
+      await controller.loadMoreHistory();
+      await controller.selectCommit(oldest);
+      await controller.selectCommitFileByPath('b.txt');
+      final original = container.read(repositorySessionProvider);
+      expect(original.historyCommits, hasLength(150));
+      expect(original.commitDiff, isNotNull);
+
+      final selections = <String?>{};
+      final subscription = container.listen<RepositorySessionState>(
+        repositorySessionProvider,
+        (_, next) => selections.add(next.selectedCommitId),
+      );
+      addTearDown(subscription.close);
+      // The new commit pushes the selected one past the loaded depth.
+      await repository.writeFile('a.txt', 'changed\n');
+      final external = await repository.commit('External');
+      controller.requestAutomaticRefresh(repositoryMetadataChanged: true);
+      await _waitUntil(
+        () =>
+            container
+                .read(repositorySessionProvider)
+                .historyCommits
+                .first
+                .objectId ==
+            external,
+      );
+
+      final refreshed = container.read(repositorySessionProvider);
+      expect(refreshed.phase, RepositorySessionPhase.ready);
+      expect(selections, {oldest});
+      expect(refreshed.historyCommits, hasLength(151));
+      expect(refreshed.historyOffset, 151);
+      expect(refreshed.hasMoreHistory, isFalse);
+      expect(refreshed.selectedCommitFile?.file.path.display, 'b.txt');
+      expect(
+        identical(refreshed.commitChanges, original.commitChanges),
+        isTrue,
+      );
+      expect(identical(refreshed.commitDiff, original.commitDiff), isTrue);
+    },
+  );
+
+  test('keeps paging after a history-preserving refresh', () async {
+    final repository = await GitTestRepository.create();
+    addTearDown(repository.dispose);
+    await repository.writeFile('README.md', 'base\n');
+    await repository.commit('Base');
+    for (var index = 0; index < 229; index++) {
+      await repository.runGit([
+        'commit',
+        '--allow-empty',
+        '--message',
+        'Commit $index',
+      ]);
+    }
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final controller = container.read(repositorySessionProvider.notifier);
+    await controller.openRepository(repository.workingDirectory.path);
+
+    await controller.refresh(preserveHistoryView: true);
+    var state = container.read(repositorySessionProvider);
+    expect(state.historyCommits, hasLength(100));
+    expect(state.hasMoreHistory, isTrue);
+
+    await controller.loadMoreHistory();
+    await controller.refresh(preserveHistoryView: true);
+    state = container.read(repositorySessionProvider);
+    expect(state.historyCommits, hasLength(200));
+    expect(state.hasMoreHistory, isTrue);
+
+    await controller.loadMoreHistory();
+    state = container.read(repositorySessionProvider);
+    expect(state.historyCommits, hasLength(230));
+    expect(
+      state.historyCommits.map((commit) => commit.objectId).toSet(),
+      hasLength(230),
+    );
+    expect(state.hasMoreHistory, isFalse);
+  });
+
+  test('keeps a commit chosen while a refresh is reading Git', () async {
+    final repository = await GitTestRepository.create();
+    addTearDown(repository.dispose);
+    await repository.writeFile('README.md', 'base\n');
+    final base = await repository.commit('Base');
+    await repository.writeFile('README.md', 'next\n');
+    await repository.commit('Next');
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final controller = container.read(repositorySessionProvider.notifier);
+    await controller.openRepository(repository.workingDirectory.path);
+
+    final refresh = controller.refresh(preserveHistoryView: true);
+    final selection = controller.selectCommit(base);
+    await Future.wait([refresh, selection]);
+
+    final state = container.read(repositorySessionProvider);
+    expect(state.phase, RepositorySessionPhase.ready);
+    expect(state.selectedCommitId, base);
+    expect(state.isCommitLoading, isFalse);
+    expect(state.isCommitDiffLoading, isFalse);
+    expect(state.commitDiff, isNotNull);
+  });
+
+  test(
+    'selects the newest commit when the selected one was rewritten',
+    () async {
+      final repository = await GitTestRepository.create();
+      addTearDown(repository.dispose);
+      await repository.writeFile('README.md', 'base\n');
+      final base = await repository.commit('Base');
+      await repository.writeFile('README.md', 'removed\n');
+      final removed = await repository.commit('Removed');
+      await repository.writeFile('README.md', 'tip\n');
+      await repository.commit('Tip');
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final controller = container.read(repositorySessionProvider.notifier);
+      await controller.openRepository(repository.workingDirectory.path);
+      await controller.selectCommit(removed);
+
+      await repository.runGit(['reset', '--hard', base]);
+      await controller.refresh(preserveHistoryView: true);
+
+      final state = container.read(repositorySessionProvider);
+      expect(state.selectedCommitId, base);
+      expect(state.commits.map((commit) => commit.objectId), [base]);
+    },
+  );
+
+  test('keeps a stash preview until the stash is dropped', () async {
+    final repository = await GitTestRepository.create();
+    addTearDown(repository.dispose);
+    await repository.writeFile('README.md', 'base\n');
+    final base = await repository.commit('Base');
+    await repository.writeFile('README.md', 'stashed\n');
+    await repository.runGit(['stash', 'push', '--message', 'saved']);
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final controller = container.read(repositorySessionProvider.notifier);
+    await controller.openRepository(repository.workingDirectory.path);
+    final stash = mapRepositoryOverview(
+      container.read(repositorySessionProvider),
+    ).repository!.refs.singleWhere((ref) => ref.stashReference != null);
+    await controller.selectReference(stash);
+    final stashCommit = container
+        .read(repositorySessionProvider)
+        .selectedCommitId;
+
+    await controller.refresh(preserveHistoryView: true);
+    var state = container.read(repositorySessionProvider);
+    expect(state.selectedRefId, stash.id);
+    expect(state.selectedCommitId, stashCommit);
+    expect(state.commitDiff, isNotNull);
+
+    await repository.runGit(['stash', 'drop']);
+    await controller.refresh(preserveHistoryView: true);
+    state = container.read(repositorySessionProvider);
+    expect(state.selectedRefId, 'history');
+    expect(state.selectedCommitId, base);
+  });
+
   test('clears a file selection that disappears during refresh', () async {
     final repository = await GitTestRepository.create();
     addTearDown(repository.dispose);

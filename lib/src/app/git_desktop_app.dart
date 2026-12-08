@@ -865,7 +865,9 @@ class _RepositoryWorkspaceScreenState
     if (!mounted) return;
     switch (action) {
       case 'refresh':
-        await ref.read(repositorySessionProvider.notifier).refresh();
+        await ref
+            .read(repositorySessionProvider.notifier)
+            .refresh(preserveHistoryView: true);
       case 'fetch':
         final overview = mapRepositoryOverview(
           ref.read(repositorySessionProvider),
@@ -1754,7 +1756,9 @@ class _RepositoryWorkspaceScreenState
         _showOperationLog();
       case RepositoryAction.refresh:
       case RepositoryAction.retry:
-        ref.read(repositorySessionProvider.notifier).refresh();
+        ref
+            .read(repositorySessionProvider.notifier)
+            .refresh(preserveHistoryView: true);
       case RepositoryAction.commit:
         _showCommitDialog();
       case RepositoryAction.stash:

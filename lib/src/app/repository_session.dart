@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -682,7 +683,7 @@ final class RepositorySessionController
         _automaticRefreshNeedsMetadata = false;
         try {
           if (reloadMetadata) {
-            await refresh();
+            await refresh(preserveHistoryView: true);
           } else {
             await _refreshWorkingTreeFromGit();
           }
@@ -1054,8 +1055,8 @@ final class RepositorySessionController
   ///
   /// 输入为用户选择的仓库路径；成功后状态切换为 ready，最新提交的详情与首个
   /// 可预览文件差异会异步填充。内部刷新可要求保留“文件状态”或仍有效的
-  /// `Uncommitted changes` 入口及文件选择；仓库切换、刷新或控制器销毁会使
-  /// 过期读取失效。
+  /// `Uncommitted changes` 入口及文件选择，也可要求保留同一仓库的历史浏览位置；
+  /// 仓库切换、刷新或控制器销毁会使过期读取失效。
   ///
   /// English: Opens a repository, loads its initial state and first history
   /// page, then selects the newest commit automatically.
@@ -1063,17 +1064,19 @@ final class RepositorySessionController
   /// The input is a user-selected repository path. On success it moves the
   /// state to ready, then asynchronously fills the newest commit's details
   /// and first previewable file diff. Internal refreshes may preserve the File
-  /// Status or still-valid Uncommitted Changes surface and file selection.
-  /// Repository switches, refreshes and controller disposal invalidate stale
-  /// reads.
+  /// Status or still-valid Uncommitted Changes surface and file selection, and
+  /// may also keep the history view of the same repository. Repository
+  /// switches, refreshes and controller disposal invalidate stale reads.
   Future<void> openRepository(
     String path, {
     bool preserveWorkingTreeSurface = false,
+    bool preserveHistoryView = false,
   }) async {
     await _trackGitTask<void>(
       () => _openRepository(
         path,
         preserveWorkingTreeSurface: preserveWorkingTreeSurface,
+        preserveHistoryView: preserveHistoryView,
       ),
     );
   }
@@ -1084,22 +1087,23 @@ final class RepositorySessionController
   Future<void> _openRepository(
     String path, {
     required bool preserveWorkingTreeSurface,
+    required bool preserveHistoryView,
   }) async {
     final normalizedPath = path.trim();
     if (normalizedPath.isEmpty) {
       return;
     }
-    final previousSelection = preserveWorkingTreeSurface
+    var previousSelection = preserveWorkingTreeSurface
         ? state.selectedChange
         : null;
-    final previousRefId = preserveWorkingTreeSurface
-        ? state.selectedRefId
-        : null;
+    var previousRefId = preserveWorkingTreeSurface ? state.selectedRefId : null;
     final generation = ++_repositoryGeneration;
     _historyGeneration++;
     _diffGeneration++;
-    _commitGeneration++;
-    _commitDiffGeneration++;
+    if (!preserveHistoryView) {
+      _commitGeneration++;
+      _commitDiffGeneration++;
+    }
     state = state.copyWith(
       phase: RepositorySessionPhase.loading,
       requestedPath: normalizedPath,
@@ -1128,6 +1132,12 @@ final class RepositorySessionController
         repository,
       );
       if (generation != _repositoryGeneration) return;
+      // A failed open may leave another repository's snapshot in the state.
+      final keepsHistoryView =
+          preserveHistoryView && state.repository?.id == repository.id;
+      final previousHistoryLength = keepsHistoryView
+          ? math.max(state.historyCommits.length, _historyPageSize)
+          : _historyPageSize;
 
       final results = await Future.wait<Object?>([
         _reader.readStatus(repository),
@@ -1138,9 +1148,14 @@ final class RepositorySessionController
         _reader.readRemoteBranches(repository),
         _reader.readTags(repository),
         _reader.readStashes(repository),
-        _reader.readRecentHistory(
+        _readHistoryPrefix(
           repository,
-          limit: _historyPageReadLimit,
+          // One extra page keeps a selected commit reachable when new commits
+          // push it past the previously loaded depth.
+          count:
+              previousHistoryLength +
+              (keepsHistoryView ? _historyPageSize : 0) +
+              1,
           revisionSnapshot: historyRevisionSnapshot,
         ),
         _readGitVersion(),
@@ -1162,11 +1177,24 @@ final class RepositorySessionController
       final tags = results[6] as List<GitTag>;
       final stashes = results[7] as List<GitStashEntry>;
       final loadedHistory = results[8] as List<GitCommit>;
-      final commits = loadedHistory.take(_historyPageSize).toList();
+      final previous = state;
+      if (keepsHistoryView) {
+        // Honor navigation that happened while Git was being read.
+        previousSelection = previous.selectedChange;
+        previousRefId = previous.selectedRefId;
+      }
+      final selectedHistoryIndex = keepsHistoryView
+          ? loadedHistory.indexWhere(
+              (commit) => commit.objectId == previous.selectedCommitId,
+            )
+          : -1;
+      final commits = loadedHistory
+          .take(math.max(previousHistoryLength, selectedHistoryIndex + 1))
+          .toList();
       final shouldRestoreWorkingTreeSurface =
           previousRefId == 'workspace' ||
           (previousRefId == 'uncommitted' && !status.isClean);
-      state = RepositorySessionState(
+      final refreshed = RepositorySessionState(
         phase: RepositorySessionPhase.ready,
         requestedPath: normalizedPath,
         repository: repository,
@@ -1183,7 +1211,7 @@ final class RepositorySessionController
         historyCommits: commits,
         historyRevisionSnapshot: historyRevisionSnapshot,
         historyOffset: commits.length,
-        hasMoreHistory: loadedHistory.length > _historyPageSize,
+        hasMoreHistory: loadedHistory.length > commits.length,
         selectedRefId: shouldRestoreWorkingTreeSurface
             ? previousRefId!
             : 'history',
@@ -1195,6 +1223,15 @@ final class RepositorySessionController
         gitVersion: results[9] as String,
         searchQuery: state.searchQuery,
       );
+      final preservedHistory =
+          keepsHistoryView && !shouldRestoreWorkingTreeSurface
+          ? _preserveHistoryView(previous, refreshed)
+          : null;
+      if (preservedHistory == null) {
+        _commitGeneration++;
+        _commitDiffGeneration++;
+      }
+      state = preservedHistory ?? refreshed;
       if (_automaticRefreshEnabled &&
           refreshCoveredVersion == _automaticRefreshRequestVersion) {
         _automaticRefreshPending = false;
@@ -1205,6 +1242,19 @@ final class RepositorySessionController
           previousSelection: previousSelection,
           previousRefId: previousRefId!,
         );
+      } else if (preservedHistory != null) {
+        // Retry only details that an earlier read failed to provide.
+        final objectId = preservedHistory.selectedCommitId;
+        final file = preservedHistory.selectedCommitFile;
+        if (objectId != null &&
+            !preservedHistory.isCommitLoading &&
+            preservedHistory.commitChanges.isEmpty) {
+          await selectCommit(objectId);
+        } else if (file != null &&
+            !preservedHistory.isCommitDiffLoading &&
+            preservedHistory.commitDiff == null) {
+          await selectCommitFileByPath(file.file.path.display);
+        }
       } else if (commits.isNotEmpty) {
         await selectCommit(commits.first.objectId);
       }
@@ -1220,6 +1270,109 @@ final class RepositorySessionController
       );
     }
   }
+
+  /// 中文：从固定引用快照读取最前面的 [count] 条历史。分批读取，避免已加载
+  /// 很多页时超过单次 Git 输出上限；不修改会话状态，过期结果由调用方丢弃。
+  ///
+  /// English: Reads the first [count] history entries of a fixed revision
+  /// snapshot. Batching keeps deeply paged histories below the per-command
+  /// output limit. It does not change session state; callers drop stale results.
+  Future<List<GitCommit>> _readHistoryPrefix(
+    GitRepository repository, {
+    required int count,
+    required List<String> revisionSnapshot,
+  }) async {
+    const batchSize = 1000;
+    final commits = <GitCommit>[];
+    while (commits.length < count) {
+      final limit = math.min(batchSize, count - commits.length);
+      final batch = await _reader.readRecentHistory(
+        repository,
+        limit: limit,
+        offset: commits.length,
+        revisionSnapshot: revisionSnapshot,
+      );
+      commits.addAll(batch);
+      if (batch.length < limit) break;
+    }
+    return commits;
+  }
+
+  /// 中文：把刷新前的历史浏览位置（引用、提交、文件和 Diff）合并到 [refreshed]。
+  ///
+  /// 提交内容不可变，因此直接沿用已读取的详情，进行中的读取也继续有效。若停在
+  /// 最新提交且出现了更新的提交，或所选提交已被改写、贮藏已删除，则返回 null，
+  /// 由调用方选择最新提交。
+  ///
+  /// English: Carries the previous history view (ref, commit, file and Diff)
+  /// into [refreshed].
+  ///
+  /// Commits are immutable, so loaded details are reused and in-flight reads
+  /// stay valid. Returns null, so the caller selects the newest commit, when the
+  /// view was following a tip that moved, or when the selected commit was
+  /// rewritten or its stash dropped.
+  RepositorySessionState? _preserveHistoryView(
+    RepositorySessionState previous,
+    RepositorySessionState refreshed,
+  ) {
+    if (previous.historyCommits.isEmpty) return null;
+    final refId = previous.selectedRefId;
+    final refExists = _hasNavigationRef(refreshed, refId);
+    final objectId = previous.selectedCommitId;
+    if (objectId == null) {
+      return refExists ? refreshed.copyWith(selectedRefId: refId) : null;
+    }
+    final previousTip = previous.historyCommits.first.objectId;
+    if (refId == 'history' &&
+        objectId == previousTip &&
+        refreshed.historyCommits.firstOrNull?.objectId != previousTip) {
+      return null;
+    }
+
+    bool isSelected(GitCommit commit) => commit.objectId == objectId;
+    var commits = refreshed.commits;
+    if (!commits.any(isSelected)) {
+      // Remote branches, tags and stashes can be previewed outside history.
+      final isReferenced =
+          refreshed.tags.any((tag) => tag.targetObjectId == objectId) ||
+          refreshed.remoteBranches.any(
+            (branch) => branch.objectId == objectId,
+          ) ||
+          refreshed.stashes.any((stash) => stash.objectId == objectId);
+      final wasOtherPreview =
+          !previous.historyCommits.any(isSelected) &&
+          !previous.stashes.any((stash) => stash.objectId == objectId);
+      if (!isReferenced && !wasOtherPreview) return null;
+      commits = [...previous.commits.where(isSelected).take(1), ...commits];
+    }
+    return refreshed.copyWith(
+      commits: commits,
+      selectedRefId: refExists ? refId : 'history',
+      selectedCommitId: objectId,
+      commitChanges: previous.commitChanges,
+      selectedCommitFile: previous.selectedCommitFile,
+      commitDiff: previous.commitDiff,
+      commitAdditions: previous.commitAdditions,
+      commitDeletions: previous.commitDeletions,
+      isCommitLoading: previous.isCommitLoading,
+      isCommitDiffLoading: previous.isCommitDiffLoading,
+    );
+  }
+
+  /// 中文：判断历史视图使用的侧栏引用 [refId] 在 [session] 中是否仍存在。
+  /// English: Whether the sidebar ref [refId] used by a history view still
+  /// exists in [session].
+  bool _hasNavigationRef(RepositorySessionState session, String refId) =>
+      refId == 'history' ||
+      refId == 'refs/stash' ||
+      (refId == 'HEAD' && session.status?.branch.isDetached == true) ||
+      session.localBranches.any((ref) => refId == 'refs/heads/${ref.name}') ||
+      session.remoteNames.any((name) => refId == 'remotes/$name') ||
+      session.remoteBranches.any(
+        (ref) => refId == 'refs/remotes/${ref.name}',
+      ) ||
+      session.tags.any((ref) => refId == 'refs/tags/${ref.name}') ||
+      session.stashes.any((ref) => refId == 'refs/stash/${ref.objectId}');
 
   /// Initializes only an empty directory, then opens the new repository.
   /// 中文：初始化当前功能。
@@ -2372,12 +2525,23 @@ final class RepositorySessionController
   /// English: Refreshes the current repository while preserving File Status,
   /// or a still-valid Uncommitted Changes surface and file selection, without
   /// publishing the default history commit first.
-  Future<void> refresh() async {
+  ///
+  /// 中文：[preserveHistoryView] 用于自动刷新和用户主动刷新，额外保留所选提交、
+  /// 文件、Diff 与已加载的历史页；Git 写操作后的刷新仍默认选中最新提交。
+  ///
+  /// English: [preserveHistoryView], used by automatic and user-requested
+  /// refreshes, also keeps the selected commit, file, Diff and loaded history
+  /// pages. Refreshes after Git writes still select the newest commit.
+  Future<void> refresh({bool preserveHistoryView = false}) async {
     if (_isShuttingDown || state.isWorkingTreeBusy) return;
     if (!await _runRefreshHookForTesting()) return;
     final path = state.requestedPath ?? state.repository?.commandDirectory;
     if (path != null) {
-      await openRepository(path, preserveWorkingTreeSurface: true);
+      await openRepository(
+        path,
+        preserveWorkingTreeSurface: true,
+        preserveHistoryView: preserveHistoryView,
+      );
     }
   }
 
