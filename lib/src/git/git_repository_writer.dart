@@ -765,6 +765,8 @@ final class GitRepositoryWriter {
             '--literal-pathspecs',
             'rm',
             '--cached',
+            // Index-only: a file edited after staging must also be unstageable.
+            '--force',
             '--ignore-unmatch',
             '--',
             ...displayPaths,
@@ -1092,9 +1094,12 @@ final class GitRepositoryWriter {
   }
 
   /// Applies one saved working-tree snapshot and retains it in the stash list.
+  /// Returns false when Git could only restore the content, leaving every
+  /// change unstaged.
   ///
   /// 中文：恢复指定贮藏但保留该条目；`--index` 同时恢复原有暂存区语义。
-  Future<void> applyStash(
+  /// 无法还原暂存状态、只恢复了内容时返回 false。
+  Future<bool> applyStash(
     GitRepository repository, {
     required String stashReference,
     GitCancellationToken? cancellationToken,
@@ -1106,9 +1111,12 @@ final class GitRepositoryWriter {
   );
 
   /// Applies one saved snapshot and removes it only if Git completed the apply.
+  /// Returns false when the staged state could not be restored; the stash is
+  /// then kept so that nothing is lost.
   ///
   /// 中文：恢复后弹出指定贮藏；发生冲突或失败时 Git 会保留贮藏供后续恢复。
-  Future<void> popStash(
+  /// 无法还原暂存状态时只恢复内容并保留贮藏，返回 false。
+  Future<bool> popStash(
     GitRepository repository, {
     required String stashReference,
     GitCancellationToken? cancellationToken,
@@ -1135,16 +1143,16 @@ final class GitRepositoryWriter {
 
   /// 中文：以受限输出执行已校验的贮藏子命令，不经由 shell。
   /// English: Executes a validated stash subcommand with bounded output and no
-  /// shell interpolation.
-  Future<void> _runStashMutation(
+  /// shell interpolation. Returns false when `--index` had to be dropped.
+  Future<bool> _runStashMutation(
     GitRepository repository, {
     required String operation,
     required List<String> arguments,
     GitCancellationToken? cancellationToken,
   }) async {
-    final result = await runner.run(
+    Future<GitResult> run(List<String> stashArguments) => runner.run(
       GitInvocation(
-        arguments: ['--no-pager', 'stash', ...arguments],
+        arguments: ['--no-pager', 'stash', ...stashArguments],
         workingDirectory: repository.commandDirectory,
         cancellationToken: cancellationToken,
         outputLimit: const GitOutputLimit(
@@ -1153,7 +1161,26 @@ final class GitRepositoryWriter {
         ),
       ),
     );
+    var result = await run(arguments);
+    var restoredIndex = true;
+    // Git rejects an unrestorable index before touching any file. Retry
+    // without it so the content is merged and real conflicts become visible.
+    // A pop becomes an apply, so the stash still holds the staged state.
+    if (!result.isSuccess &&
+        !result.wasCancelled &&
+        arguments.contains('--index') &&
+        result.stderrText.contains('Try without --index')) {
+      restoredIndex = false;
+      result = await run([
+        for (final argument in arguments)
+          if (argument == 'pop')
+            'apply'
+          else if (argument != '--index')
+            argument,
+      ]);
+    }
     result.throwIfFailed(operation: operation);
+    return restoredIndex;
   }
 
   /// 中文：校验 Git 生成的 `stash@{N}` 引用，拒绝任意 revision 或选项文本。
@@ -1293,6 +1320,8 @@ final class GitRepositoryWriter {
     GitRepository repository, {
     required String remoteName,
     required String tagName,
+    GitCancellationToken? cancellationToken,
+    Map<String, String> environment = const {},
   }) async {
     final remote = remoteName.trim();
     final tag = tagName.trim();
@@ -1312,6 +1341,8 @@ final class GitRepositoryWriter {
           'refs/tags/$tag:refs/tags/$tag',
         ],
         workingDirectory: repository.commandDirectory,
+        cancellationToken: cancellationToken,
+        environment: environment,
         outputLimit: const GitOutputLimit(
           stdoutBytes: 1024 * 1024,
           stderrBytes: 1024 * 1024,
@@ -1354,6 +1385,8 @@ final class GitRepositoryWriter {
     GitRepository repository, {
     required String remoteName,
     required String tagName,
+    GitCancellationToken? cancellationToken,
+    Map<String, String> environment = const {},
   }) async {
     final remote = remoteName.trim();
     final tag = tagName.trim();
@@ -1373,6 +1406,8 @@ final class GitRepositoryWriter {
           ':refs/tags/$tag',
         ],
         workingDirectory: repository.commandDirectory,
+        cancellationToken: cancellationToken,
+        environment: environment,
         outputLimit: const GitOutputLimit(
           stdoutBytes: 1024 * 1024,
           stderrBytes: 1024 * 1024,
@@ -1582,6 +1617,8 @@ final class GitRepositoryWriter {
   Future<void> deleteRemoteBranch(
     GitRepository repository, {
     required String remoteName,
+    GitCancellationToken? cancellationToken,
+    Map<String, String> environment = const {},
   }) async {
     final separator = remoteName.indexOf('/');
     if (separator <= 0 || separator == remoteName.length - 1) {
@@ -1602,8 +1639,18 @@ final class GitRepositoryWriter {
     }
     final result = await runner.run(
       GitInvocation(
-        arguments: ['--no-pager', 'push', remote, '--delete', '--', branch],
+        arguments: [
+          '--no-pager',
+          'push',
+          remote,
+          '--delete',
+          '--',
+          // A fully qualified ref stays unambiguous when a tag shares the name.
+          'refs/heads/$branch',
+        ],
         workingDirectory: repository.commandDirectory,
+        cancellationToken: cancellationToken,
+        environment: environment,
         outputLimit: const GitOutputLimit(
           stdoutBytes: 256 * 1024,
           stderrBytes: 512 * 1024,
@@ -1703,6 +1750,27 @@ final class GitRepositoryWriter {
         'A source branch name is required.',
       );
     }
+    final fullName = 'refs/heads/$normalizedName';
+    // Git copies the argument into the default message, so prefer the short
+    // name unless a tag or another ref would make it resolve elsewhere.
+    final resolved = await runner.run(
+      GitInvocation(
+        arguments: [
+          'rev-parse',
+          '--quiet',
+          '--verify',
+          '--symbolic-full-name',
+          normalizedName,
+        ],
+        workingDirectory: repository.commandDirectory,
+        outputLimit: const GitOutputLimit(
+          stdoutBytes: 64 * 1024,
+          stderrBytes: 64 * 1024,
+        ),
+      ),
+    );
+    final isUnambiguous =
+        resolved.isSuccess && resolved.stdoutText.trim() == fullName;
     final result = await runner.run(
       GitInvocation(
         arguments: [
@@ -1710,7 +1778,8 @@ final class GitRepositoryWriter {
           'merge',
           '--no-edit',
           '--no-ff',
-          'refs/heads/$normalizedName',
+          if (!isUnambiguous) ...['-m', "Merge branch '$normalizedName'"],
+          isUnambiguous ? normalizedName : fullName,
         ],
         workingDirectory: repository.commandDirectory,
         outputLimit: const GitOutputLimit(
@@ -2014,10 +2083,14 @@ final class GitRepositoryWriter {
     if (options.rebase) {
       arguments.add('--rebase');
     } else {
+      // Git refuses to reconcile diverged branches without an explicit choice,
+      // and pull.rebase / pull.ff must not override the dialog's selection.
+      arguments
+        ..add('--no-rebase')
+        ..add(options.createMergeCommit ? '--no-ff' : '--ff');
       // Git commits a merge automatically by default. Sourcetree's
       // "立即提交合并的改动" checkbox controls that behavior.
       if (!options.commitMerge) arguments.add('--no-commit');
-      if (options.createMergeCommit) arguments.add('--no-ff');
     }
     if (options.includeMergedCommits) arguments.add('--log');
     arguments
@@ -2155,7 +2228,9 @@ final class GitRepositoryWriter {
       final escapedTodoPath = todoFile.path.replaceAll("'", "'\\''");
       await _runRebaseCommand(
         repository,
-        ['--interactive', normalizedId],
+        // Commits already contained in the new base are dropped, as in a
+        // regular rebase, instead of pausing without anything to commit.
+        ['--interactive', '--empty=drop', normalizedId],
         operation: 'Starting interactive rebase',
         cancellationToken: cancellationToken,
         environment: {'GIT_SEQUENCE_EDITOR': "/bin/cp '$escapedTodoPath'"},
@@ -2300,6 +2375,21 @@ final class GitRepositoryWriter {
     cancellationToken: cancellationToken,
   );
 
+  /// 中文：跳过当前没有可提交内容的遴选提交，并结束或推进该操作。
+  ///
+  /// English: Skips the current cherry-pick commit when it has nothing left to
+  /// commit, finishing or advancing the operation.
+  Future<void> skipCherryPick(
+    GitRepository repository, {
+    GitCancellationToken? cancellationToken,
+  }) => _runSequencerCommand(
+    repository,
+    command: 'cherry-pick',
+    argument: '--skip',
+    operation: 'Skipping cherry-pick commit',
+    cancellationToken: cancellationToken,
+  );
+
   /// Continues a paused revert after conflict resolutions are staged.
   /// 中文：在暂存冲突解决结果后继续暂停的回滚。
   Future<void> continueRevert(
@@ -2323,6 +2413,21 @@ final class GitRepositoryWriter {
     command: 'revert',
     argument: '--abort',
     operation: 'Aborting revert',
+    cancellationToken: cancellationToken,
+  );
+
+  /// 中文：跳过当前没有可提交内容的回滚提交，并结束或推进该操作。
+  ///
+  /// English: Skips the current revert commit when it has nothing left to
+  /// commit, finishing or advancing the operation.
+  Future<void> skipRevert(
+    GitRepository repository, {
+    GitCancellationToken? cancellationToken,
+  }) => _runSequencerCommand(
+    repository,
+    command: 'revert',
+    argument: '--skip',
+    operation: 'Skipping revert commit',
     cancellationToken: cancellationToken,
   );
 
@@ -2416,6 +2521,8 @@ final class GitRepositoryWriter {
           '--full-index',
           '--no-ext-diff',
           '--no-textconv',
+          '--src-prefix=a/',
+          '--dst-prefix=b/',
           compareAgainstEmptyTree
               ? '4b825dc642cb6eb9a060e54bf8d69288fbee4904'
               : 'HEAD',
@@ -2572,6 +2679,8 @@ final class GitRepositoryWriter {
           '--no-pager',
           'format-patch',
           '--binary',
+          '--src-prefix=a/',
+          '--dst-prefix=b/',
           '--stdout',
           '-1',
           objectId,
@@ -2588,6 +2697,19 @@ final class GitRepositoryWriter {
     if (result.stdoutTruncated) {
       throw const GitException(
         'The generated patch exceeds the supported 16 MB limit.',
+      );
+    }
+    // format-patch skips merge commits and silently emits an ancestor instead.
+    final header = utf8.encode('From ${objectId.toLowerCase()}');
+    if (!_patchLineStartsWith(
+      result.stdoutBytes,
+      0,
+      result.stdoutBytes.length,
+      header,
+    )) {
+      throw GitException(
+        '提交 ${objectId.substring(0, 7)} 是合并提交，Git 无法为它生成补丁；'
+        '请选择合并前的各个提交。',
       );
     }
     return result.stdoutBytes;
@@ -2989,6 +3111,48 @@ final class GitRepositoryWriter {
         cancellationToken: cancellationToken,
       );
     }
+  }
+
+  /// 中文：只将指定提交及其祖先推送到远端分支，不强制更新，也不推送之后的提交。
+  ///
+  /// English: Pushes only the selected commit and its ancestors to a remote
+  /// branch, without forcing the update or including later commits.
+  Future<void> pushRevision(
+    GitRepository repository, {
+    required String remoteName,
+    required String remoteBranch,
+    required String objectId,
+    GitCancellationToken? cancellationToken,
+    Map<String, String> environment = const {},
+  }) async {
+    final remote = remoteName.trim();
+    final branch = remoteBranch.trim();
+    final normalizedId = _requireCommitId(objectId);
+    if (!_isSafeRemoteName(remote) || !_isSafeBranchName(branch)) {
+      throw ArgumentError(
+        'A configured remote and valid remote branch name are required.',
+      );
+    }
+    final result = await runner.run(
+      GitInvocation(
+        arguments: [
+          '--no-pager',
+          'push',
+          '--porcelain',
+          '--',
+          remote,
+          '$normalizedId:refs/heads/$branch',
+        ],
+        workingDirectory: repository.commandDirectory,
+        cancellationToken: cancellationToken,
+        environment: environment,
+        outputLimit: const GitOutputLimit(
+          stdoutBytes: 1024 * 1024,
+          stderrBytes: 1024 * 1024,
+        ),
+      ),
+    );
+    result.throwIfFailed(operation: 'Pushing selected revision');
   }
 
   /// 中文：通过单条 Git 分支命令为已成功推送的分支写入上游跟踪配置，不留下半配置状态。

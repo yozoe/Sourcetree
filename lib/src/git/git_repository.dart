@@ -136,6 +136,11 @@ final class GitRepositoryInspector {
   }
 }
 
+/// 中文：历史与文件历史默认读取的引用范围：本地分支、远端跟踪分支和 HEAD。
+/// English: Default revisions for history and file history: local branches,
+/// remote-tracking branches and HEAD.
+const List<String> _historyRevisionScope = ['--branches', '--remotes', 'HEAD'];
+
 final class GitRepositoryReader {
   GitRepositoryReader(
     this.runner, {
@@ -641,8 +646,17 @@ final class GitRepositoryReader {
         FileSystemEntityType.directory;
   }
 
-  /// 中文：读取所需的数据。
-  /// English: Reads the required data.
+  /// 中文：固定历史分页使用的引用快照：本地分支、远端跟踪分支和 HEAD 的对象 ID，
+  /// 按 Git 输出顺序去重。远端分支与 Sourcetree 的“显示远端分支”一致，同时让
+  /// `--topo-order` 把合并来源排在被合并的提交附近，提交图不会因只看本地分支而拉长旁支。
+  /// 没有可解析的 HEAD 时返回空列表。
+  ///
+  /// English: Pins the revisions that history pages read: object IDs of local
+  /// branches, remote-tracking branches and HEAD, de-duplicated in Git's output
+  /// order. Remote branches match Sourcetree's "Show Remote Branches" and let
+  /// `--topo-order` place merged-in commits near their merges, so the graph
+  /// does not stretch side paths across unrelated local history. Returns an
+  /// empty list when HEAD cannot be resolved.
   Future<List<String>> readHistoryRevisionSnapshot(
     GitRepository repository,
   ) async {
@@ -654,8 +668,7 @@ final class GitRepositoryReader {
           '--no-pager',
           'rev-parse',
           '--revs-only',
-          '--branches',
-          'HEAD',
+          ..._historyRevisionScope,
           '--',
         ],
         workingDirectory: repository.commandDirectory,
@@ -681,9 +694,11 @@ final class GitRepositoryReader {
     return List<String>.unmodifiable(revisions);
   }
 
-  /// 中文：按固定引用快照和偏移读取一页 Git 拓扑历史；未传快照时读取当前本地分支与 HEAD。
+  /// 中文：按固定引用快照和偏移读取一页 Git 拓扑历史；未传快照时读取当前本地分支、
+  /// 远端跟踪分支与 HEAD。
   /// English: Reads one Git-topology history page from a fixed revision
-  /// snapshot and offset, falling back to the current local branches and HEAD.
+  /// snapshot and offset, falling back to the current local branches,
+  /// remote-tracking branches and HEAD.
   Future<List<GitCommit>> readRecentHistory(
     GitRepository repository, {
     int limit = 100,
@@ -721,7 +736,7 @@ final class GitRepositoryReader {
           '--skip=$offset',
           '--format=$gitHistoryFormat',
           ...?revisions,
-          if (revisions == null) ...['--branches', 'HEAD'],
+          if (revisions == null) ..._historyRevisionScope,
           '--',
         ],
         workingDirectory: repository.commandDirectory,
@@ -794,7 +809,7 @@ final class GitRepositoryReader {
           '--max-count=$limit',
           '--format=$gitFileHistoryFormat',
           ...?revisions,
-          if (revisions == null) ...['--branches', 'HEAD'],
+          if (revisions == null) ..._historyRevisionScope,
           '--',
           path,
         ],
@@ -830,7 +845,10 @@ final class GitRepositoryReader {
           '-c',
           'color.ui=false',
           'log',
+          // Match Git's own todo: replay in topological order, without merges.
+          '--topo-order',
           '--reverse',
+          '--no-merges',
           '-z',
           '--format=%H%x00%s',
           '$upstreamObjectId..HEAD',
@@ -1016,7 +1034,7 @@ final class GitRepositoryReader {
           'color.ui=false',
           'for-each-ref',
           '--sort=refname',
-          '--format=%(refname:short)%00%(objectname)%00%(upstream:short)%00%(upstream:track,nobracket)',
+          '--format=%(refname:lstrip=2)%00%(objectname)%00%(upstream:lstrip=2)%00%(upstream:track,nobracket)',
           'refs/heads',
         ],
         workingDirectory: repository.commandDirectory,
@@ -1406,6 +1424,9 @@ final class GitRepositoryReader {
           '--no-color',
           '--no-ext-diff',
           '--no-textconv',
+          // Patches must stay appliable regardless of diff.noprefix.
+          '--src-prefix=a/',
+          '--dst-prefix=b/',
           '--find-renames',
           '--unified=$contextLines',
           ?parentObjectId,
@@ -1478,6 +1499,9 @@ final class GitRepositoryReader {
           '--no-color',
           '--no-ext-diff',
           '--no-textconv',
+          // Patches must stay appliable regardless of diff.noprefix.
+          '--src-prefix=a/',
+          '--dst-prefix=b/',
           '--unified=$contextLines',
           if (source == GitDiffSource.staged) '--cached',
           '--',
@@ -1548,6 +1572,9 @@ final class GitRepositoryReader {
           '--no-color',
           '--no-ext-diff',
           '--no-textconv',
+          // Patches must stay appliable regardless of diff.noprefix.
+          '--src-prefix=a/',
+          '--dst-prefix=b/',
           '--unified=$contextLines',
           '--',
           '/dev/null',

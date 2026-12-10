@@ -15,6 +15,7 @@ import 'desktop_window_bridge.dart';
 import 'git_desktop_theme.dart';
 import 'git_askpass_prompt_coordinator.dart';
 import 'repository_library_controller.dart';
+import 'repository_push_dialog.dart';
 import 'repository_session.dart';
 import 'repository_session_store.dart';
 import 'repository_trust.dart';
@@ -1547,8 +1548,15 @@ class _RepositoryWorkspaceScreenState
       barrierDismissible: false,
       builder: (BuildContext context) => AlertDialog(
         title: const Text('变基进行中'),
-        content: const Text(
-          '出现此种情况是因为你在变基的过程中被 Git 中止，可能是因为冲突。请解决冲突后继续变基，或放弃当前变基。',
+        content: Text(
+          ref
+                      .read(repositorySessionProvider)
+                      .status
+                      ?.conflictedEntries
+                      .isNotEmpty ??
+                  false
+              ? '变基因冲突暂停。请解决冲突并暂存后继续变基，或放弃当前变基。'
+              : rebasePausedMessage,
         ),
         actions: [
           TextButton(
@@ -1576,7 +1584,7 @@ class _RepositoryWorkspaceScreenState
     if (action == _RebasePromptAction.continueRebase) {
       await _continueRebase();
     } else {
-      await _abortRebase();
+      await _confirmAbortRebase();
     }
   }
 
@@ -1586,13 +1594,16 @@ class _RepositoryWorkspaceScreenState
     final isCherryPick =
         operationState == GitRepositoryOperationState.cherryPick;
     final operationName = isCherryPick ? '遴选' : '回滚';
+    final isEmpty = ref.read(repositorySessionProvider).isPausedCommitEmpty;
     final action = await showDialog<_RebasePromptAction>(
       context: context,
       barrierDismissible: false,
       builder: (context) => AlertDialog(
         title: Text('$operationName进行中'),
         content: Text(
-          'Git 因冲突暂停了$operationName。请解决冲突并暂存后继续，或放弃本次$operationName。',
+          isEmpty
+              ? emptyPausedCommitMessage
+              : 'Git 因冲突暂停了$operationName。请解决冲突并暂存后继续，或放弃本次$operationName。',
         ),
         actions: [
           TextButton(
@@ -1608,7 +1619,7 @@ class _RepositoryWorkspaceScreenState
           FilledButton(
             onPressed: () =>
                 Navigator.of(context).pop(_RebasePromptAction.continueRebase),
-            child: Text('继续$operationName'),
+            child: Text(isEmpty ? '跳过此提交' : '继续$operationName'),
           ),
         ],
       ),
@@ -1617,27 +1628,13 @@ class _RepositoryWorkspaceScreenState
     if (!mounted || action == null || action == _RebasePromptAction.cancel) {
       return;
     }
-    final controller = ref.read(repositorySessionProvider.notifier);
-    final completed = switch ((isCherryPick, action)) {
-      (true, _RebasePromptAction.continueRebase) =>
-        await controller.continueCherryPick(),
-      (true, _) => await controller.abortCherryPick(),
-      (false, _RebasePromptAction.continueRebase) =>
-        await controller.continueRevert(),
-      (false, _) => await controller.abortRevert(),
-    };
-    if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          completed
-              ? action == _RebasePromptAction.continueRebase
-                    ? '已继续$operationName。'
-                    : '已中止$operationName。'
-              : '$operationName未完成，请查看仓库状态。',
-        ),
-      ),
-    );
+    if (action == _RebasePromptAction.abort) {
+      await _confirmAbortSequencer();
+    } else if (isEmpty) {
+      await _skipSequencer();
+    } else {
+      await _continueSequencer();
+    }
   }
 
   /// 中文：初始化当前功能。
@@ -1910,7 +1907,7 @@ class _RepositoryWorkspaceScreenState
   /// 中文：请求并处理用户确认。
   /// English: Requests and handles user confirmation.
   Future<void> _confirmPull({String? preferredRemote}) async {
-    final session = ref.read(repositorySessionProvider);
+    var session = ref.read(repositorySessionProvider);
     final controller = ref.read(repositorySessionProvider.notifier);
     final branch = session.status?.branch;
     final localBranch = branch?.head;
@@ -1954,10 +1951,6 @@ class _RepositoryWorkspaceScreenState
         ? preferredRemote!
         : upstreamRemote ??
               (remoteNames.contains('origin') ? 'origin' : remoteNames.first);
-    final selectedBranch =
-        selectedRemote == upstreamRemote && upstreamBranch != null
-        ? upstreamBranch
-        : branchesByRemote[selectedRemote]?.firstOrNull ?? localBranch;
     String? initialRemoteUrl;
     try {
       initialRemoteUrl = await controller.readRemoteUrl(selectedRemote);
@@ -1967,11 +1960,12 @@ class _RepositoryWorkspaceScreenState
     if (!mounted) return;
     final options = await showDialog<GitPullOptions>(
       context: context,
-      builder: (BuildContext context) => _PullDialog(
+      builder: (BuildContext context) => PullDialog(
         remoteNames: remoteNames.toList()..sort(),
         branchesByRemote: branchesByRemote,
         selectedRemote: selectedRemote,
-        remoteBranch: selectedBranch,
+        upstreamRemote: upstreamRemote,
+        upstreamBranch: upstreamBranch,
         localBranch: localBranch,
         remoteUrl: initialRemoteUrl,
         onRefresh: (remoteName) async {
@@ -1989,7 +1983,7 @@ class _RepositoryWorkspaceScreenState
                 .putIfAbsent(remoteBranch.name.substring(0, slash), () => [])
                 .add(remoteBranch.name.substring(slash + 1));
           }
-          return _PullRefreshResult(
+          return PullRefreshResult(
             branchesByRemote: refreshed,
             remoteUrl: await controller.readRemoteUrl(remoteName),
           );
@@ -2004,9 +1998,20 @@ class _RepositoryWorkspaceScreenState
         .read(repositorySessionProvider.notifier)
         .pullWithOptions(options);
     if (!mounted) return;
+    session = ref.read(repositorySessionProvider);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(pulled ? '已拉取更新。' : '未拉取，请查看仓库状态和错误信息。'),
+        content: Text(switch ((
+          pulled,
+          session.operationState,
+          session.status?.conflictedEntries.isNotEmpty ?? false,
+        )) {
+          (true, GitRepositoryOperationState.merge, _) =>
+            '已拉取更新并合并，但尚未提交；请检查后从“动作”菜单继续或中止合并。',
+          (true, _, _) => '已拉取更新。',
+          (false, _, true) => '拉取遇到冲突；请解决并暂存后继续，或中止操作。',
+          (false, _, false) => '未拉取，请查看仓库状态和错误信息。',
+        }),
         duration: const Duration(seconds: 3),
       ),
     );
@@ -2195,6 +2200,12 @@ class _RepositoryWorkspaceScreenState
     );
   }
 
+  /// 中文：Git 当前是否仍停在变基过程中。
+  /// English: Whether Git is still paused inside a rebase.
+  bool get _isRebasePaused =>
+      ref.read(repositorySessionProvider).operationState ==
+      GitRepositoryOperationState.rebase;
+
   /// Continues the paused rebase and reports Git's refreshed result.
   /// 中文：继续暂停的变基，并显示 Git 刷新后的结果。
   Future<void> _continueRebase() async {
@@ -2204,7 +2215,13 @@ class _RepositoryWorkspaceScreenState
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(continued ? '已继续变基。' : '变基尚未完成，请处理冲突后重试。'),
+        content: Text(
+          !continued
+              ? '变基尚未完成，请处理冲突后重试。'
+              : _isRebasePaused
+              ? rebasePausedMessage
+              : '已继续变基。',
+        ),
         duration: const Duration(seconds: 3),
       ),
     );
@@ -2215,7 +2232,10 @@ class _RepositoryWorkspaceScreenState
       context: context,
       builder: (BuildContext context) => AlertDialog(
         title: const Text('中止变基'),
-        content: const Text('将放弃当前变基过程并恢复变基前的分支状态。此操作不会删除未提交文件。'),
+        content: const Text(
+          '将放弃当前变基过程并恢复变基前的分支状态。\n\n'
+          '变基期间对已跟踪文件的未提交修改（包括已解决的冲突）会丢失且无法恢复；未跟踪文件会保留。',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
@@ -2255,6 +2275,10 @@ class _RepositoryWorkspaceScreenState
     if (!isCherryPick && operationState != GitRepositoryOperationState.revert) {
       return;
     }
+    if (ref.read(repositorySessionProvider).isPausedCommitEmpty) {
+      await _confirmSkipSequencer(isCherryPick ? '遴选' : '回滚');
+      return;
+    }
     final completed = isCherryPick
         ? await ref
               .read(repositorySessionProvider.notifier)
@@ -2267,6 +2291,55 @@ class _RepositoryWorkspaceScreenState
         content: Text(
           completed ? '已继续$operationName。' : '$operationName尚未完成，请处理冲突后重试。',
         ),
+        duration: const Duration(seconds: 3),
+      ),
+    );
+  }
+
+  /// 中文：当前提交没有可提交内容时，说明原因并由用户决定是否跳过。
+  ///
+  /// English: Explains that the paused commit has nothing to commit and lets
+  /// the user decide whether to skip it.
+  Future<void> _confirmSkipSequencer(String operationName) async {
+    final approved = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('继续$operationName'),
+        content: const Text(emptyPausedCommitMessage),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('跳过此提交'),
+          ),
+        ],
+      ),
+    );
+    if (approved != true || !mounted) return;
+    await _skipSequencer();
+  }
+
+  /// 中文：跳过暂停的空提交；执行前重新读取 Git 状态，出现已暂存改动或冲突时不再跳过。
+  ///
+  /// English: Skips the paused empty commit after re-reading Git state, and
+  /// refuses when staged changes or conflicts have appeared.
+  Future<void> _skipSequencer() async {
+    final controller = ref.read(repositorySessionProvider.notifier);
+    await controller.refresh();
+    if (!mounted) return;
+    final session = ref.read(repositorySessionProvider);
+    final skipped =
+        session.isPausedCommitEmpty &&
+        (session.operationState == GitRepositoryOperationState.cherryPick
+            ? await controller.skipCherryPick()
+            : await controller.skipRevert());
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(skipped ? '已跳过此提交。' : '未跳过此提交，请查看仓库状态。'),
         duration: const Duration(seconds: 3),
       ),
     );
@@ -2287,7 +2360,10 @@ class _RepositoryWorkspaceScreenState
       context: context,
       builder: (context) => AlertDialog(
         title: Text('中止$operationName'),
-        content: Text('将放弃当前$operationName过程并恢复操作前的分支状态。此操作不会删除未提交文件。'),
+        content: Text(
+          '将放弃当前$operationName过程并恢复操作前的分支状态。\n\n'
+          '已解决的冲突和已暂存的改动会丢失且无法恢复；未跟踪文件会保留。',
+        ),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(context).pop(false),
@@ -2320,18 +2396,23 @@ class _RepositoryWorkspaceScreenState
   /// English: Shows the multi-branch push panel and performs the selected
   /// non-force push operation.
   Future<void> _confirmPush({String? preferredRemote}) async {
-    final session = ref.read(repositorySessionProvider);
+    final repositoryId = ref.read(repositorySessionProvider).repository?.id;
+    if (repositoryId == null) return;
     final controller = ref.read(repositorySessionProvider.notifier);
     final remoteNames = await controller.readRemoteNames();
-    if (!mounted) return;
+    if (!mounted ||
+        ref.read(repositorySessionProvider).repository?.id != repositoryId) {
+      return;
+    }
     if (remoteNames.isEmpty) {
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(const SnackBar(content: Text('当前仓库没有可推送的远端。')));
       return;
     }
+    final session = ref.read(repositorySessionProvider);
     final upstream = session.status?.branch.upstream;
-    final upstreamRemote = upstream?.split('/').first;
+    final upstreamRemote = pushTrackingRemote(upstream, remoteNames);
     final selectedRemote = remoteNames.contains(preferredRemote)
         ? preferredRemote!
         : remoteNames.contains(upstreamRemote)
@@ -2342,21 +2423,26 @@ class _RepositoryWorkspaceScreenState
     final remoteBranchesByRemote = <String, List<String>>{};
     for (final remoteBranch in session.remoteBranches) {
       if (remoteBranch.isSymbolic) continue;
-      final slash = remoteBranch.name.indexOf('/');
-      if (slash <= 0 || slash == remoteBranch.name.length - 1) continue;
+      final remote = pushTrackingRemote(remoteBranch.name, remoteNames);
+      if (remote == null) continue;
       remoteBranchesByRemote
-          .putIfAbsent(remoteBranch.name.substring(0, slash), () => [])
-          .add(remoteBranch.name.substring(slash + 1));
+          .putIfAbsent(remote, () => [])
+          .add(remoteBranch.name.substring(remote.length + 1));
     }
     for (final branches in remoteBranchesByRemote.values) {
       branches.sort();
     }
     final initialRemoteUrl = await controller.readRemoteUrl(selectedRemote);
-    if (!mounted) return;
+    if (!mounted ||
+        ref.read(repositorySessionProvider).repository?.id != repositoryId) {
+      return;
+    }
+    final latest = ref.read(repositorySessionProvider);
     final options = await showDialog<GitPushOptions>(
       context: context,
-      builder: (BuildContext context) => _PushDialog(
-        localBranches: session.localBranches,
+      builder: (BuildContext context) => RepositoryPushDialog(
+        localBranches: latest.localBranches,
+        head: latest.status?.branch,
         remoteNames: remoteNames,
         remoteBranchesByRemote: remoteBranchesByRemote,
         selectedRemote: selectedRemote,
@@ -2364,12 +2450,64 @@ class _RepositoryWorkspaceScreenState
         onRemoteChanged: controller.readRemoteUrl,
       ),
     );
-    if (options == null || !mounted) return;
+    if (options == null ||
+        !mounted ||
+        ref.read(repositorySessionProvider).repository?.id != repositoryId) {
+      return;
+    }
     final pushed = await controller.pushWithOptions(options);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(pushed ? '已推送所选引用。' : '推送未完成，请查看仓库状态和错误信息。'),
+        duration: const Duration(seconds: 3),
+      ),
+    );
+  }
+
+  /// 中文：让用户确认远端目标后，只推送所选提交及其祖先。
+  ///
+  /// English: Confirms the remote destination, then pushes only the selected
+  /// commit and its ancestors.
+  Future<void> _confirmPushRevision(CommitViewData commit) async {
+    final controller = ref.read(repositorySessionProvider.notifier);
+    final session = ref.read(repositorySessionProvider);
+    final repositoryId = session.repository?.id;
+    final remoteNames = session.remoteNames;
+    if (repositoryId == null) return;
+    if (remoteNames.isEmpty) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('当前仓库没有可推送的远端。')));
+      return;
+    }
+    final branch = session.status?.branch;
+    final options = await showDialog<GitPushRevisionOptions>(
+      context: context,
+      builder: (context) => PushRevisionDialog(
+        objectId: commit.oid,
+        shortObjectId: commit.shortOid,
+        subject: commit.subject,
+        remoteNames: remoteNames,
+        upstream: branch?.upstream,
+        localBranch: branch?.isDetached ?? true ? null : branch?.head,
+      ),
+    );
+    if (options == null ||
+        !mounted ||
+        ref.read(repositorySessionProvider).repository?.id != repositoryId) {
+      return;
+    }
+    final pushed = await controller.pushRevision(options);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          pushed
+              ? '已将 ${commit.shortOid} 推送到 '
+                    '${options.remoteName}/${options.remoteBranch}。'
+              : '推送未完成，请查看仓库状态和错误信息。',
+        ),
         duration: const Duration(seconds: 3),
       ),
     );
@@ -2863,7 +3001,7 @@ class _RepositoryWorkspaceScreenState
         title: const Text('变基'),
         content: Text(
           '将 $currentBranch 变基到提交 ${commit.shortOid}。\n\n'
-          '这会重写当前分支上该提交之后的本地历史。仅在工作区干净、且没有正在进行的 Git 操作时执行；'
+          '这会重写当前分支上该提交之后的本地历史，其中的合并提交会被展开为线性历史。仅在工作区干净、且没有正在进行的 Git 操作时执行；'
           '如果这些提交已经推送给他人，请先确认协作影响。',
         ),
         actions: [
@@ -2920,7 +3058,7 @@ class _RepositoryWorkspaceScreenState
         await showDialog<List<GitInteractiveRebaseInstruction>>(
           context: context,
           barrierDismissible: false,
-          builder: (context) => _InteractiveRebaseDialog(
+          builder: (context) => InteractiveRebaseDialog(
             branchName: branchName,
             upstreamCommit: commit,
             initialInstructions: todo,
@@ -2934,7 +3072,13 @@ class _RepositoryWorkspaceScreenState
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(completed ? '已完成交互式变基。' : '交互式变基未完成，请查看仓库状态。'),
+        content: Text(
+          !completed
+              ? '交互式变基未完成，请查看仓库状态。'
+              : _isRebasePaused
+              ? rebasePausedMessage
+              : '已完成交互式变基。',
+        ),
         duration: const Duration(seconds: 4),
       ),
     );
@@ -3225,11 +3369,16 @@ class _RepositoryWorkspaceScreenState
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
-        content: Text(completed ? '已创建补丁：$outputPath' : '未能创建补丁，请查看仓库状态。'),
+        content: Text(completed ? '已创建补丁：$outputPath' : _patchFailureMessage),
         duration: const Duration(seconds: 4),
       ),
     );
   }
+
+  /// 中文：返回会话记录的补丁失败原因，缺失时使用通用提示。
+  /// English: Returns the recorded patch failure, or a generic fallback.
+  String get _patchFailureMessage =>
+      ref.read(repositorySessionProvider).message ?? '未能创建补丁，请查看仓库状态。';
 
   /// Requests a destination and exports the selected tracked work-tree rows
   /// relative to HEAD after the session revalidates their current Git state.
@@ -3328,7 +3477,7 @@ class _RepositoryWorkspaceScreenState
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          completed ? '已创建补丁：${request.outputPath}' : '未能创建补丁，请查看仓库状态。',
+          completed ? '已创建补丁：${request.outputPath}' : _patchFailureMessage,
         ),
       ),
     );
@@ -3588,7 +3737,7 @@ class _RepositoryWorkspaceScreenState
         );
         return;
       case RepositoryCommitContextAction.pushRevision:
-        await _confirmPush();
+        await _confirmPushRevision(commit);
         return;
       case RepositoryCommitContextAction.rebase:
         await _confirmRebaseOntoCommit(commit);
@@ -6666,8 +6815,9 @@ final class _ResetCommitDialogState extends State<_ResetCommitDialog> {
   }
 }
 
-final class _InteractiveRebaseDialog extends StatefulWidget {
-  const _InteractiveRebaseDialog({
+final class InteractiveRebaseDialog extends StatefulWidget {
+  const InteractiveRebaseDialog({
+    super.key,
     required this.branchName,
     required this.upstreamCommit,
     required this.initialInstructions,
@@ -6678,12 +6828,12 @@ final class _InteractiveRebaseDialog extends StatefulWidget {
   final List<GitInteractiveRebaseInstruction> initialInstructions;
 
   @override
-  State<_InteractiveRebaseDialog> createState() =>
+  State<InteractiveRebaseDialog> createState() =>
       _InteractiveRebaseDialogState();
 }
 
 final class _InteractiveRebaseDialogState
-    extends State<_InteractiveRebaseDialog> {
+    extends State<InteractiveRebaseDialog> {
   late final List<GitInteractiveRebaseInstruction> _instructions;
 
   @override
@@ -6724,7 +6874,7 @@ final class _InteractiveRebaseDialogState
             '选择操作后将改写本地历史。',
           ),
           const SizedBox(height: 10),
-          const Text('squash 和 fixup 必须位于一个未丢弃提交之后。'),
+          const Text('squash 和 fixup 必须位于一个未丢弃提交之后。范围内的合并提交不会列出，变基后历史会变成线性。'),
           const SizedBox(height: 12),
           Expanded(
             child: ReorderableListView.builder(
@@ -6732,7 +6882,6 @@ final class _InteractiveRebaseDialogState
               itemCount: _instructions.length,
               onReorderItem: (oldIndex, newIndex) {
                 setState(() {
-                  if (oldIndex < newIndex) newIndex--;
                   final item = _instructions.removeAt(oldIndex);
                   _instructions.insert(newIndex, item);
                 });
@@ -7507,6 +7656,12 @@ final class _PatchCreateDialogState extends State<_PatchCreateDialog> {
     }
   }
 
+  /// 中文：所选提交是否包含 Git 无法导出为补丁的合并提交。
+  /// English: Whether the selection has a merge commit Git cannot export.
+  bool get _includesMergeCommit => widget.repository.commits.any(
+    (commit) => commit.parents.length > 1 && _commitIds.contains(commit.oid),
+  );
+
   void _toggleCommit(CommitViewData commit) {
     setState(() {
       if (!_commitIds.add(commit.oid)) _commitIds.remove(commit.oid);
@@ -7545,7 +7700,7 @@ final class _PatchCreateDialogState extends State<_PatchCreateDialog> {
                       ),
                       const SizedBox(width: 10),
                       Text(
-                        '点击提交可切换选择',
+                        _includesMergeCommit ? '合并提交无法生成补丁，请取消选择' : '点击提交可切换选择',
                         style: Theme.of(context).textTheme.labelSmall?.copyWith(
                           color: Theme.of(context).colorScheme.onSurfaceVariant,
                         ),
@@ -7656,7 +7811,10 @@ final class _PatchCreateDialogState extends State<_PatchCreateDialog> {
         ),
         _dialogActions(
           context,
-          enabled: _commitIds.isNotEmpty && _output.text.trim().isNotEmpty,
+          enabled:
+              _commitIds.isNotEmpty &&
+              !_includesMergeCommit &&
+              _output.text.trim().isNotEmpty,
           label: '创建',
           onConfirm: () => Navigator.of(context).pop(
             _PatchCreateRequest(
@@ -9518,450 +9676,6 @@ class _FetchDialogState extends State<_FetchDialog> {
   }
 }
 
-class _PushDialog extends StatefulWidget {
-  const _PushDialog({
-    required this.localBranches,
-    required this.remoteNames,
-    required this.remoteBranchesByRemote,
-    required this.selectedRemote,
-    required this.initialRemoteUrl,
-    required this.onRemoteChanged,
-  });
-
-  final List<GitLocalBranch> localBranches;
-  final List<String> remoteNames;
-  final Map<String, List<String>> remoteBranchesByRemote;
-  final String selectedRemote;
-  final String? initialRemoteUrl;
-  final Future<String?> Function(String remoteName) onRemoteChanged;
-
-  @override
-  State<_PushDialog> createState() => _PushDialogState();
-}
-
-class _PushDialogState extends State<_PushDialog> {
-  final _selectedBranches = <String>{};
-  final _remoteDestinations = <String, String>{};
-  final _destinationControllers = <String, TextEditingController>{};
-  final _trackingBranches = <String>{};
-  late String _selectedRemote;
-  String? _remoteUrl;
-  bool _isLoadingRemoteUrl = false;
-  bool _pushTags = false;
-
-  /// 中文：初始化推送表格的目标分支与远端地址。
-  /// English: Initializes destinations and the selected remote URL.
-  @override
-  void initState() {
-    super.initState();
-    _selectedRemote = widget.selectedRemote;
-    _remoteUrl = widget.initialRemoteUrl;
-    for (final branch in widget.localBranches) {
-      _remoteDestinations[branch.name] = branch.name;
-      _destinationControllers[branch.name] = TextEditingController(
-        text: branch.name,
-      );
-      if (branch.upstream == '$_selectedRemote/${branch.name}') {
-        _trackingBranches.add(branch.name);
-      }
-    }
-  }
-
-  /// 中文：释放远程目标分支输入框所持有的控制器。
-  /// English: Releases controllers owned by remote destination inputs.
-  @override
-  void dispose() {
-    for (final controller in _destinationControllers.values) {
-      controller.dispose();
-    }
-    super.dispose();
-  }
-
-  /// 中文：返回当前远端下可快速选择的目标分支，并保留本地同名新建目标。
-  /// English: Returns destination branches that can be picked quickly for the
-  /// selected remote, retaining the same-name branch as a new-target default.
-  List<String> _remoteDestinationOptions(GitLocalBranch branch) {
-    final options = <String>{
-      branch.name,
-      ...?widget.remoteBranchesByRemote[_selectedRemote],
-    }.toList()..sort();
-    return options;
-  }
-
-  /// 中文：切换推送远端并异步读取其地址，不改变用户已勾选的本地分支。
-  /// English: Changes the push remote and reads its URL asynchronously without
-  /// changing the local branches selected by the user.
-  Future<void> _changeRemote(String remoteName) async {
-    if (remoteName == _selectedRemote) return;
-    setState(() {
-      _selectedRemote = remoteName;
-      _isLoadingRemoteUrl = true;
-      _remoteUrl = null;
-      for (final branch in widget.localBranches) {
-        final options = _remoteDestinationOptions(branch);
-        if (!options.contains(_remoteDestinations[branch.name])) {
-          _remoteDestinations[branch.name] = branch.name;
-          _destinationControllers[branch.name]?.text = branch.name;
-        }
-        if (branch.upstream !=
-            '$remoteName/${_remoteDestinations[branch.name]}') {
-          _trackingBranches.remove(branch.name);
-        }
-      }
-    });
-    try {
-      final remoteUrl = await widget.onRemoteChanged(remoteName);
-      if (!mounted || remoteName != _selectedRemote) return;
-      setState(() {
-        _remoteUrl = remoteUrl;
-        _isLoadingRemoteUrl = false;
-      });
-    } on Object {
-      // A failed read should not leave the dialog in a permanent loading
-      // state; a later remote change can retry the lookup.
-      if (!mounted || remoteName != _selectedRemote) return;
-      setState(() {
-        _remoteUrl = null;
-        _isLoadingRemoteUrl = false;
-      });
-    }
-  }
-
-  /// 中文：提交当前勾选的分支映射、跟踪设置和标签选项。
-  /// English: Returns selected mappings, tracking settings, and the tag option.
-  void _submit() {
-    final branches = [
-      for (final branch in widget.localBranches)
-        if (_selectedBranches.contains(branch.name))
-          GitPushBranch(
-            localBranch: branch.name,
-            remoteBranch:
-                _destinationControllers[branch.name]?.text.trim() ??
-                branch.name,
-            trackRemote: _trackingBranches.contains(branch.name),
-          ),
-    ];
-    if (branches.isEmpty && !_pushTags) return;
-    Navigator.of(context).pop(
-      GitPushOptions(
-        remoteName: _selectedRemote,
-        branches: branches,
-        pushTags: _pushTags,
-      ),
-    );
-  }
-
-  /// 中文：构建分支推送表格的一行。
-  /// English: Builds one row of the branch push table.
-  Widget _buildBranchRow(BuildContext context, GitLocalBranch branch) {
-    final selected = _selectedBranches.contains(branch.name);
-    final destinations = _remoteDestinationOptions(branch);
-    final destinationController = _destinationControllers[branch.name]!;
-    return Container(
-      color: selected
-          ? Theme.of(context).colorScheme.primary.withValues(alpha: .055)
-          : null,
-      child: SizedBox(
-        height: 31,
-        child: Row(
-          children: [
-            SizedBox(
-              width: 42,
-              child: Checkbox(
-                value: selected,
-                visualDensity: VisualDensity.compact,
-                onChanged: (value) => setState(() {
-                  if (value ?? false) {
-                    _selectedBranches.add(branch.name);
-                  } else {
-                    _selectedBranches.remove(branch.name);
-                    _trackingBranches.remove(branch.name);
-                  }
-                }),
-              ),
-            ),
-            Expanded(
-              flex: 12,
-              child: Text(
-                branch.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ),
-            Expanded(
-              flex: 14,
-              child: Padding(
-                padding: const EdgeInsets.only(right: 4),
-                child: TextField(
-                  controller: destinationController,
-                  enabled: selected,
-                  maxLines: 1,
-                  style: Theme.of(context).textTheme.bodySmall,
-                  onChanged: (value) =>
-                      _remoteDestinations[branch.name] = value.trim(),
-                  decoration: InputDecoration(
-                    isDense: true,
-                    border: InputBorder.none,
-                    contentPadding: const EdgeInsets.symmetric(vertical: 7),
-                    suffixIconConstraints: const BoxConstraints(
-                      minWidth: 28,
-                      minHeight: 28,
-                    ),
-                    suffixIcon: PopupMenuButton<String>(
-                      tooltip: '选择已有远程分支',
-                      icon: const Icon(GitDesktopIcons.chevronUpDown, size: 17),
-                      padding: EdgeInsets.zero,
-                      onSelected: selected
-                          ? (value) {
-                              destinationController.text = value;
-                              _remoteDestinations[branch.name] = value;
-                            }
-                          : null,
-                      itemBuilder: (context) => [
-                        for (final option in destinations)
-                          PopupMenuItem(
-                            value: option,
-                            child: Text(
-                              option,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            SizedBox(
-              width: 54,
-              child: Tooltip(
-                message: '推送后将本地分支设为该远端分支的上游',
-                child: Checkbox(
-                  value: _trackingBranches.contains(branch.name),
-                  visualDensity: VisualDensity.compact,
-                  onChanged: selected
-                      ? (value) => setState(() {
-                          if (value ?? false) {
-                            _trackingBranches.add(branch.name);
-                          } else {
-                            _trackingBranches.remove(branch.name);
-                          }
-                        })
-                      : null,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  /// 中文：构建多分支推送配置面板。
-  /// English: Builds the multi-branch push configuration panel.
-  @override
-  Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
-    final allSelected =
-        widget.localBranches.isNotEmpty &&
-        _selectedBranches.length == widget.localBranches.length;
-    final canSubmit = _selectedBranches.isNotEmpty || _pushTags;
-    return Dialog(
-      insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(GitDesktopRadius.lg),
-      ),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 640, maxHeight: 500),
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Text(
-                '推送',
-                style: Theme.of(
-                  context,
-                ).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700),
-              ),
-              const SizedBox(height: 14),
-              Row(
-                children: [
-                  const Text('推送到仓库：'),
-                  const SizedBox(width: 8),
-                  SizedBox(
-                    width: 112,
-                    child: DropdownButtonFormField<String>(
-                      key: ValueKey<String>(_selectedRemote),
-                      initialValue: _selectedRemote,
-                      isDense: true,
-                      decoration: const InputDecoration(
-                        border: OutlineInputBorder(),
-                        contentPadding: EdgeInsets.symmetric(
-                          horizontal: 9,
-                          vertical: 7,
-                        ),
-                      ),
-                      items: [
-                        for (final remote in widget.remoteNames)
-                          DropdownMenuItem(value: remote, child: Text(remote)),
-                      ],
-                      onChanged: (remote) {
-                        if (remote != null) unawaited(_changeRemote(remote));
-                      },
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: InputDecorator(
-                      decoration: const InputDecoration(
-                        border: OutlineInputBorder(),
-                        isDense: true,
-                        contentPadding: EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 9,
-                        ),
-                      ),
-                      child: Text(
-                        _isLoadingRemoteUrl
-                            ? '正在读取远端地址…'
-                            : _remoteUrl ?? '未读取到远端地址',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: colors.onSurfaceVariant,
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 14),
-              Text('要推送的分支', style: Theme.of(context).textTheme.labelLarge),
-              const SizedBox(height: 6),
-              Container(
-                height: 184,
-                decoration: BoxDecoration(
-                  border: Border.all(color: colors.outlineVariant),
-                  borderRadius: BorderRadius.circular(GitDesktopRadius.sm),
-                ),
-                child: Column(
-                  children: [
-                    Container(
-                      height: 30,
-                      padding: const EdgeInsets.symmetric(horizontal: 8),
-                      decoration: BoxDecoration(
-                        color: colors.surfaceContainerLow,
-                        border: Border(
-                          bottom: BorderSide(color: colors.outlineVariant),
-                        ),
-                      ),
-                      child: const Row(
-                        children: [
-                          SizedBox(width: 34, child: Text('推送？')),
-                          Expanded(flex: 12, child: Text('本地分支')),
-                          Expanded(flex: 14, child: Text('远程分支')),
-                          SizedBox(width: 54, child: Text('跟踪？')),
-                        ],
-                      ),
-                    ),
-                    Expanded(
-                      child: widget.localBranches.isEmpty
-                          ? const Center(child: Text('没有可推送的本地分支。'))
-                          : ListView.builder(
-                              itemCount: widget.localBranches.length,
-                              itemBuilder: (context, index) => _buildBranchRow(
-                                context,
-                                widget.localBranches[index],
-                              ),
-                            ),
-                    ),
-                  ],
-                ),
-              ),
-              SizedBox(
-                height: 28,
-                child: InkWell(
-                  onTap: widget.localBranches.isEmpty
-                      ? null
-                      : () => setState(() {
-                          if (allSelected) {
-                            _selectedBranches.clear();
-                            _trackingBranches.clear();
-                          } else {
-                            _selectedBranches.addAll(
-                              widget.localBranches.map((branch) => branch.name),
-                            );
-                          }
-                        }),
-                  child: Row(
-                    children: [
-                      Checkbox(
-                        value: allSelected,
-                        visualDensity: VisualDensity.compact,
-                        onChanged: widget.localBranches.isEmpty
-                            ? null
-                            : (value) => setState(() {
-                                if (value ?? false) {
-                                  _selectedBranches.addAll(
-                                    widget.localBranches.map(
-                                      (branch) => branch.name,
-                                    ),
-                                  );
-                                } else {
-                                  _selectedBranches.clear();
-                                  _trackingBranches.clear();
-                                }
-                              }),
-                      ),
-                      const Text('全选'),
-                    ],
-                  ),
-                ),
-              ),
-              SizedBox(
-                height: 28,
-                child: InkWell(
-                  onTap: () => setState(() => _pushTags = !_pushTags),
-                  child: Row(
-                    children: [
-                      Checkbox(
-                        value: _pushTags,
-                        visualDensity: VisualDensity.compact,
-                        onChanged: (value) =>
-                            setState(() => _pushTags = value ?? false),
-                      ),
-                      const Text('推送所有标签'),
-                    ],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 4),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  OutlinedButton(
-                    onPressed: () => Navigator.of(context).pop(),
-                    child: const Text('取消'),
-                  ),
-                  const SizedBox(width: 10),
-                  FilledButton(
-                    onPressed: canSubmit ? _submit : null,
-                    child: const Text('确定'),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _CreateBranchDialog extends StatefulWidget {
   const _CreateBranchDialog({this.sourceBranch});
 
@@ -10577,8 +10291,8 @@ class _CommitDialogState extends ConsumerState<_CommitDialog> {
   }
 }
 
-final class _PullRefreshResult {
-  const _PullRefreshResult({required this.branchesByRemote, this.remoteUrl});
+final class PullRefreshResult {
+  const PullRefreshResult({required this.branchesByRemote, this.remoteUrl});
 
   final Map<String, List<String>> branchesByRemote;
   final String? remoteUrl;
@@ -10587,13 +10301,15 @@ final class _PullRefreshResult {
 /// A compact pull configuration dialog modeled after Sourcetree's native
 /// pull sheet. It deliberately keeps the working branch read-only: pulling
 /// always updates the currently checked-out branch.
-class _PullDialog extends StatefulWidget {
-  const _PullDialog({
+class PullDialog extends StatefulWidget {
+  const PullDialog({
+    super.key,
     required this.remoteNames,
     required this.branchesByRemote,
     required this.selectedRemote,
-    required this.remoteBranch,
     required this.localBranch,
+    this.upstreamRemote,
+    this.upstreamBranch,
     required this.remoteUrl,
     this.onRefresh,
     this.onRemoteChanged,
@@ -10602,19 +10318,20 @@ class _PullDialog extends StatefulWidget {
   final List<String> remoteNames;
   final Map<String, List<String>> branchesByRemote;
   final String selectedRemote;
-  final String remoteBranch;
+  final String? upstreamRemote;
+  final String? upstreamBranch;
   final String localBranch;
   final String? remoteUrl;
-  final Future<_PullRefreshResult> Function(String remoteName)? onRefresh;
+  final Future<PullRefreshResult> Function(String remoteName)? onRefresh;
   final Future<String?> Function(String remoteName)? onRemoteChanged;
 
   @override
-  State<_PullDialog> createState() => _PullDialogState();
+  State<PullDialog> createState() => _PullDialogState();
 }
 
-class _PullDialogState extends State<_PullDialog> {
+class _PullDialogState extends State<PullDialog> {
   late String _remote;
-  late String _branch;
+  String? _branch;
   late Map<String, List<String>> _branchesByRemote;
   String? _remoteUrl;
   var _isRefreshing = false;
@@ -10635,18 +10352,29 @@ class _PullDialogState extends State<_PullDialog> {
     _remote = widget.remoteNames.contains(widget.selectedRemote)
         ? widget.selectedRemote
         : widget.remoteNames.first;
-    _branch = _branchesFor(_remote).contains(widget.remoteBranch)
-        ? widget.remoteBranch
-        : _branchesFor(_remote).first;
+    _branch = _defaultBranch(_remote);
     unawaited(_loadRemoteUrl(_remote));
   }
 
   List<String> _branchesFor(String remote) {
     final branches = _branchesByRemote[remote];
     if (branches == null || branches.isEmpty) {
-      return <String>[widget.remoteBranch];
+      return <String>[widget.localBranch];
     }
     return branches;
+  }
+
+  /// 中文：只默认选择上游或同名分支；两者都不存在时留空，避免误合并无关分支。
+  ///
+  /// English: Defaults only to the upstream or a same-named branch. Otherwise
+  /// nothing is selected, so an unrelated branch is never merged by accident.
+  String? _defaultBranch(String remote) {
+    final branches = _branchesFor(remote);
+    final upstream = widget.upstreamBranch;
+    if (remote == widget.upstreamRemote && branches.contains(upstream)) {
+      return upstream;
+    }
+    return branches.contains(widget.localBranch) ? widget.localBranch : null;
   }
 
   Future<void> _refresh() async {
@@ -10666,7 +10394,7 @@ class _PullDialogState extends State<_PullDialog> {
         };
         _remoteUrl = result.remoteUrl;
         final branches = _branchesFor(_remote);
-        if (!branches.contains(_branch)) _branch = branches.first;
+        if (!branches.contains(_branch)) _branch = _defaultBranch(_remote);
       });
     } on Object {
       if (mounted) {
@@ -10690,10 +10418,12 @@ class _PullDialogState extends State<_PullDialog> {
   }
 
   void _submit() {
+    final branch = _branch;
+    if (branch == null) return;
     Navigator.of(context).pop(
       GitPullOptions(
         remoteName: _remote,
-        remoteBranch: _branch,
+        remoteBranch: branch,
         commitMerge: _commitMerge,
         includeMergedCommits: _includeMergedCommits,
         createMergeCommit: _createMergeCommit,
@@ -10723,10 +10453,9 @@ class _PullDialogState extends State<_PullDialog> {
                 items: widget.remoteNames,
                 onChanged: (value) {
                   if (value == null) return;
-                  final nextBranches = _branchesFor(value);
                   setState(() {
                     _remote = value;
-                    _branch = nextBranches.first;
+                    _branch = _defaultBranch(value);
                   });
                   unawaited(_loadRemoteUrl(value));
                 },
@@ -10796,33 +10525,37 @@ class _PullDialogState extends State<_PullDialog> {
                 borderRadius: BorderRadius.circular(GitDesktopRadius.sm),
               ),
               padding: const EdgeInsets.symmetric(vertical: 7),
-              child: Column(
-                children: [
-                  _PullCheckbox(
-                    value: _commitMerge,
-                    label: '立即提交合并的改动',
-                    onChanged: (value) =>
-                        setState(() => _commitMerge = value ?? false),
-                  ),
-                  _PullCheckbox(
-                    value: _includeMergedCommits,
-                    label: '包括被合并提交的信息内容',
-                    onChanged: (value) =>
-                        setState(() => _includeMergedCommits = value ?? false),
-                  ),
-                  _PullCheckbox(
-                    value: _createMergeCommit,
-                    label: '无论是否可以快速更新都创建新的提交',
-                    onChanged: (value) =>
-                        setState(() => _createMergeCommit = value ?? false),
-                  ),
-                  _PullCheckbox(
-                    value: _rebase,
-                    label: '用变基代替合并（警告：请确保您还没有推送您的变更）',
-                    onChanged: (value) =>
-                        setState(() => _rebase = value ?? false),
-                  ),
-                ],
+              child: Material(
+                type: MaterialType.transparency,
+                child: Column(
+                  children: [
+                    _PullCheckbox(
+                      value: _commitMerge,
+                      label: '立即提交合并的改动',
+                      onChanged: (value) =>
+                          setState(() => _commitMerge = value ?? false),
+                    ),
+                    _PullCheckbox(
+                      value: _includeMergedCommits,
+                      label: '包括被合并提交的信息内容',
+                      onChanged: (value) => setState(
+                        () => _includeMergedCommits = value ?? false,
+                      ),
+                    ),
+                    _PullCheckbox(
+                      value: _createMergeCommit,
+                      label: '无论是否可以快速更新都创建新的提交',
+                      onChanged: (value) =>
+                          setState(() => _createMergeCommit = value ?? false),
+                    ),
+                    _PullCheckbox(
+                      value: _rebase,
+                      label: '用变基代替合并（警告：请确保您还没有推送您的变更）',
+                      onChanged: (value) =>
+                          setState(() => _rebase = value ?? false),
+                    ),
+                  ],
+                ),
               ),
             ),
           ],
@@ -10833,7 +10566,10 @@ class _PullDialogState extends State<_PullDialog> {
           onPressed: () => Navigator.of(context).pop(),
           child: const Text('取消'),
         ),
-        FilledButton(onPressed: _submit, child: const Text('确定')),
+        FilledButton(
+          onPressed: _branch == null ? null : _submit,
+          child: const Text('确定'),
+        ),
       ],
     );
   }
@@ -10865,7 +10601,7 @@ class _PullSelect<T> extends StatelessWidget {
     required this.onChanged,
   });
 
-  final T value;
+  final T? value;
   final List<T> items;
   final ValueChanged<T?> onChanged;
 
@@ -10880,6 +10616,7 @@ class _PullSelect<T> extends StatelessWidget {
         child: DropdownButton<T>(
           value: value,
           isExpanded: true,
+          hint: const Text('请选择'),
           padding: const EdgeInsets.symmetric(horizontal: 10),
           icon: const Icon(GitDesktopIcons.chevronUpDown, size: 18),
           items: [

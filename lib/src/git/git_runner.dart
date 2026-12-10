@@ -278,6 +278,7 @@ final class GitRunner {
     final stderrBytes = stderrCollector.takeBytes();
     final error = _classifyCommandFailure(
       exitCode: exitCode,
+      stdoutBytes: stdoutBytes,
       stderrBytes: stderrBytes,
       wasCancelled: terminationRequested,
     );
@@ -335,8 +336,15 @@ GitErrorKind _classifyStartFailure(
   return GitErrorKind.unknown;
 }
 
+final _conflictOutput = RegExp(
+  r'^(CONFLICT \(|Automatic merge failed)',
+  multiLine: true,
+);
+final _emptyCommitOutput = RegExp(r'^nothing to commit', multiLine: true);
+
 GitCommandError? _classifyCommandFailure({
   required int exitCode,
+  required Uint8List stdoutBytes,
   required Uint8List stderrBytes,
   required bool wasCancelled,
 }) {
@@ -345,7 +353,7 @@ GitCommandError? _classifyCommandFailure({
   }
   final message = utf8.decode(stderrBytes, allowMalformed: true).trim();
   final normalized = message.toLowerCase();
-  final kind = switch (normalized) {
+  var kind = switch (normalized) {
     _ when wasCancelled => GitErrorKind.cancelled,
     _ when normalized.contains('not a git repository') =>
       GitErrorKind.notARepository,
@@ -370,6 +378,7 @@ GitCommandError? _classifyCommandFailure({
             normalized.contains('failed to connect') ||
             normalized.contains('network is unreachable') =>
       GitErrorKind.network,
+    _ when normalized.contains('is now empty') => GitErrorKind.emptyCommit,
     _
         when normalized.contains('conflict') ||
             normalized.contains('unmerged files') =>
@@ -381,6 +390,16 @@ GitCommandError? _classifyCommandFailure({
       GitErrorKind.invalidRevision,
     _ => GitErrorKind.unknown,
   };
+  // Merge machinery and `git commit` report these on stdout, while stderr may
+  // be empty or hold only transfer progress.
+  if (kind == GitErrorKind.unknown) {
+    final output = utf8.decode(stdoutBytes, allowMalformed: true);
+    if (_conflictOutput.hasMatch(output)) {
+      kind = GitErrorKind.conflicts;
+    } else if (_emptyCommitOutput.hasMatch(output)) {
+      kind = GitErrorKind.emptyCommit;
+    }
+  }
   return GitCommandError(
     kind: kind,
     message: message.isEmpty ? 'Git exited with code $exitCode.' : message,

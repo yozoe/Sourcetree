@@ -4,11 +4,63 @@
 
 ## Unreleased
 
+- 修复历史搜索隐藏当前提交时，“未提交的更改”下方的灰线悬空的问题；创建补丁窗口在有搜索词时也不再按过滤后的提交重新画图，连线与主窗口一致。
+  Fix the workspace line dangling when a history search hides the current commit, and keep the Create Patch window's graph consistent with the main window while a search is active.
+- 恢复贮藏时如果无法还原原有的暂存状态，会提示所有改动已变为未暂存；选择“弹出”时贮藏会保留，不再连同暂存信息一起删除。
+  When a stash's staged state cannot be restored, you are now told that all changes are unstaged, and popping keeps the stash instead of deleting it.
+- 已有推送进行时，推送或删除远端标签和远端分支会提示稍后再试，不再接管正在进行的推送的取消按钮和进度。
+  Pushing or deleting remote tags and branches while another push runs now asks you to retry later instead of taking over that push's cancel button and progress.
+- 修复在“文件状态”页拖动分栏时卡顿的问题：拖动只调整布局，不再每一帧重新计算菜单状态和整个仓库视图。
+  Fix stutter when dragging dividers on the File Status page: dragging now only updates the layout instead of recomputing menu state and the whole repository view on every frame.
+- 修复提交详情中的本地分支标签与历史列表颜色不一致的问题。
+  Fix local branch labels in commit details using a different color from the history list.
+- 提交图走线更整齐：合并出来的线加在右侧，已有的线保持竖直，不再逐行向右错位；指向同一来源的合并共用一条线；连线交叉处留出小间隙，便于分辨；工作区没有未提交更改时，左侧不再预留空车道。
+  Cleaner commit graph lines: merge paths open on the right while existing paths stay vertical, merges from the same source share one path, crossings leave a small gap, and the left lane is no longer reserved when the working tree is clean.
+- 提交图不再限制为 8 条线：拖宽图表列或窗口即可显示更多，手动调整过列宽时以该宽度为准。放不下的路径用“···”和空心圆表示，悬停可查看数量，不再把无关提交连成一条线；多个分支汇入同一提交时各自可辨；旁支不再与当前分支同色。
+  The commit graph is no longer limited to eight lanes: widen the graph column or the window to see more. Paths that do not fit show as dots and hollow nodes instead of joining unrelated commits, joining branches stay distinct, and side branches never reuse the current branch color.
+- 历史列表同时显示远端跟踪分支，提交顺序与 Sourcetree 打开“显示远端分支”时一致：被合并的提交紧跟在合并处附近，提交图不再出现贯穿大段历史的长台阶线；只存在于远端的提交也会列出。提交节点放大到 9px，与连线对比更清楚。
+  History now includes remote-tracking branches, matching Sourcetree's order with remote branches shown: merged commits appear next to their merges, so the graph no longer stretches long staircase lines across unrelated history, and remote-only commits are listed. Commit dots are now 9px for clearer contrast with the lines.
+
+- 修复拉取：本地与远端分叉时可以正常合并；默认分支改为上游或同名分支，都没有时须手动选择；遇到冲突或合并尚未提交时会给出对应提示。
+  Pull now merges diverged branches, defaults only to the upstream or same-named branch, and explains conflicts and uncommitted merges.
+
+- “推送修订版本…”现在只推送所选提交及其之前的提交，可指定远端和目标分支，不会强制覆盖。
+  Push Revision now pushes only the selected commit and its ancestors to a chosen remote branch, without forcing.
+
+- 修复交互式变基向下拖动时少移一位、范围内有合并提交时报错的问题。合并提交不会列出，变基后历史变为线性；停在“编辑”步骤时不再显示已完成。
+  Interactive rebase reorders commits correctly, handles ranges with merges by making them linear, and reports when it pauses at an edit step.
+
+- 中止变基、遴选或回滚前会如实说明哪些改动会丢失，暂停提示里的“放弃”也需要确认。没有可提交内容的遴选或回滚可以跳过。
+  Aborting a rebase, cherry-pick or revert now states what will be lost and always asks first. Empty cherry-picks and reverts can be skipped.
+
+- 推送标签、删除远端标签和删除远端分支时，需要认证会弹出输入框，也可以取消。
+  Pushing tags and deleting remote tags or branches can now prompt for credentials and be cancelled.
+
+- 修复多项 Git 操作：合并提交不再导出成其他提交的补丁；取消暂存重命名会同时还原旧路径；分支与标签同名时可正常切换、合并和删除；合并信息只显示分支名；首次提交前可取消暂存又被修改过的文件；启用 `diff.noprefix` 时可按区块暂存；贮藏无法还原暂存区时仍会恢复文件内容。
+  Fixes for merge-commit patches, unstaging renames, branches and tags that share a name, merge messages, unstaging before the first commit, hunk staging with `diff.noprefix`, and restoring stashes whose index cannot be reapplied.
+
 - 界面图标换成一套自绘的线性图标。“获取”改为云加下箭头，“刷新”保留环形箭头，两者不再相似；提交、分支、合并、变基、遴选和游离 HEAD 各有独立图标，工具栏数字角标不再遮挡图标。
   A new line icon set replaces the stock icons. Fetch is now a cloud with a down arrow, so it no longer resembles Refresh, and toolbar counts no longer cover their icons.
 
 - 修复从其他应用切回或刷新仓库后，历史视图跳到最新提交并只剩第一页的问题；现在会保留所选提交、文件、Diff 和已加载的历史。
   Keep the selected commit, file, Diff and loaded history when returning from another app or refreshing the repository.
+
+- 推送弹窗默认勾选当前本地分支并置顶，保留所选远端已有的上游映射。表头可全选分支，标签可单独勾选，点击“推送”才会执行。
+  The push dialog preselects the checked-out branch, shows it first and uses its configured upstream on the selected remote.
+
+- 提交历史顶部的“未提交的更改”改用更大的粗体字，方便从普通提交中找到工作区改动。
+  The uncommitted changes entry now stands out in the history list with larger, bold text.
+
+- 修复启动恢复覆盖手动合并标签的问题。历史中的短引用会给提交标题留出余量，长 Diff 行按实际字形计算滚动宽度，选中文件的增删计数在浅色与深色下更易辨认。
+  Workspace restoration preserves manual tab merges. Short refs leave room for commit titles, diff scrolling accounts for glyph widths, and file counts retain contrast on selected rows.
+
+- macOS 合并窗口中的仓库标签现在可以直接拖出标签栏。标签离开标签栏后立刻变成完整窗口并跟随指针，松手后停在当前位置，也可以不松手拖回标签行重新合并。拖动后台标签时原窗口保持当前仓库，按 Esc 放回原位。
+  Dragging a tab out of the strip now turns it into a full window that follows the pointer. Drop it anywhere, drag it back onto a tab row to merge, or press Esc to put it back.
+- 拖动 macOS 仓库窗口到另一个工作区时，目标标签会滑开，为拖入的仓库留出位置。左右移动可选择插在最前、中间或最后，松手后按预览顺序合并。拖离时标签收回，开启“减少动态效果”时直接切换布局。
+
+- 空仓库首页采用分栏布局，主操作为打开本地仓库，克隆与初始化各有用途说明。小窗口与大字号下支持纵向排列和滚动。
+
+- 工作区列表按焦点显示选中底色，引用与文件行更紧凑。窄列内可横向滚动查看完整引用徽标。默认侧栏宽 240px，Diff 正文使用 12px 等宽字体，文件增删计数带对应状态色。历史顶部入口改为“未提交的更改”，新增和冲突文件分别显示 Git 状态字母 A、U。
 
 - 引入 Git Desktop 设计规范：界面改用冷灰中性色和单一青色强调色，文件状态、Diff、远端分支、标签和提交图车道都有独立语义色；按钮与输入框圆角调整为 5px，菜单 8px，弹窗 12px；弹窗标题去掉灰色底条；浅色与深色主题的文字对比度均不低于 4.5:1。
   Introduce the Git Desktop design system: cool neutral surfaces with a single cyan accent, dedicated colors for file status, diffs, remote branches, tags and graph lanes, 5px control radius, 8px menus, 12px dialogs, and dialog titles without the gray band. Text contrast is at least 4.5:1 in both themes.

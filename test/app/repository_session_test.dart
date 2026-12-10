@@ -3320,23 +3320,51 @@ void main() {
     );
     final base = commits.firstWhere((commit) => commit.subject == 'base');
 
-    expect(commits.first.graph.hasPreviousNode, isFalse);
-    expect(commits[1].graph.hasPreviousNode, isTrue);
-    expect(main.graph.activeLanes, contains(main.graph.lane));
-    expect(
-      main.graph.activeLaneDestinations,
-      hasLength(main.graph.activeLanes.length),
-    );
-    expect(main.graph.activeLaneDestinations, everyElement(isNotNull));
-    expect(feature.graph.activeLanes, contains(feature.graph.lane));
+    expect(commits.first.graph.incoming, isEmpty);
     expect(main.graph.lane, isNot(feature.graph.lane));
-    expect(main.graph.parentLanes, [main.graph.lane]);
-    expect(feature.graph.parentLanes, [feature.graph.lane]);
-    expect(
-      {base.graph.lane, ...base.graph.incomingLanes},
-      {main.graph.lane, feature.graph.lane},
-    );
+    expect(main.graph.parents.single.lane, main.graph.lane);
+    expect(feature.graph.parents.single.lane, feature.graph.lane);
+    expect(base.graph.incoming.map((edge) => edge.lane).toSet(), {
+      main.graph.lane,
+      feature.graph.lane,
+    });
   });
+
+  test(
+    'gives commit details the graph color, even when filtered out',
+    () async {
+      final repository = await GitTestRepository.create();
+      addTearDown(repository.dispose);
+      await repository.writeFile('graph.txt', 'base\n');
+      await repository.commit('base');
+      await repository.runGit(['switch', '-c', 'feature/graph']);
+      await repository.writeFile('graph.txt', 'feature\n');
+      await repository.commit('feature commit');
+      await repository.runGit(['switch', 'main']);
+      await repository.writeFile('graph.txt', 'main\n');
+      await repository.commit('main commit');
+
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final controller = container.read(repositorySessionProvider.notifier);
+      await controller.openRepository(repository.workingDirectory.path);
+      RepositoryViewData view() => mapRepositoryOverview(
+        container.read(repositorySessionProvider),
+      ).repository!;
+
+      final feature = view().commits.firstWhere(
+        (commit) => commit.subject == 'feature commit',
+      );
+      expect(feature.graph.colorIndex, isNot(0));
+      await controller.selectCommit(feature.oid);
+      expect(view().selectedCommit!.graphColorIndex, feature.graph.colorIndex);
+
+      controller.setSearchQuery('main commit');
+      expect(view().commits.map((commit) => commit.oid), [isNot(feature.oid)]);
+      expect(view().selectedCommit!.oid, feature.oid);
+      expect(view().selectedCommit!.graphColorIndex, feature.graph.colorIndex);
+    },
+  );
 
   test(
     'creates a local branch from a selected commit without checking it out',

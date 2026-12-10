@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart' show LogicalKeyboardKey;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:git_desktop/src/app/git_desktop_theme.dart';
 import 'package:git_desktop/src/presentation/presentation.dart';
 
 void main() {
@@ -140,6 +142,7 @@ void main() {
 
     final toolbar = find.byKey(const ValueKey<String>('repository-toolbar'));
     expect(toolbar, findsOneWidget);
+    expect(tester.getSize(toolbar).height, GitDesktopSize.toolbarButton);
     expect(
       find.descendant(
         of: toolbar,
@@ -273,6 +276,7 @@ void main() {
 
     await tester.pumpWidget(
       MaterialApp(
+        theme: buildGitDesktopTheme(Brightness.light),
         home: RepositoryOverview(
           data: const RepositoryOverviewViewData.ready(
             RepositoryViewData(
@@ -304,18 +308,34 @@ void main() {
       ),
     );
 
-    expect(find.text('Uncommitted changes'), findsOneWidget);
+    expect(find.text('未提交的更改'), findsOneWidget);
     expect(
       find.byKey(const ValueKey('uncommitted-changes-row')),
       findsOneWidget,
     );
     expect(find.text('暂无提交'), findsNothing);
 
-    await tester.tap(find.text('Uncommitted changes'));
+    await tester.tap(find.text('未提交的更改'));
     await tester.pump();
 
     expect(uncommittedChangesSelected, isTrue);
     expect(find.text('历史'), findsWidgets);
+    final label = find.text('未提交的更改');
+    expect(tester.widget<Text>(label).style?.fontSize, 15);
+    expect(tester.widget<Text>(label).style?.fontWeight, FontWeight.bold);
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    await tester.pumpAndSettle();
+    final paragraph = tester.renderObject<RenderParagraph>(
+      find.descendant(of: label, matching: find.byType(RichText)),
+    );
+    final lastCharacter = paragraph
+        .getBoxesForSelection(
+          const TextSelection(baseOffset: 5, extentOffset: 6),
+        )
+        .single;
+    expect(lastCharacter.right, lessThanOrEqualTo(paragraph.size.width));
+    expect(lastCharacter.bottom, lessThanOrEqualTo(paragraph.size.height));
   });
 
   for (final detached in [false, true]) {
@@ -441,6 +461,114 @@ void main() {
     }
   }
 
+  for (final hiddenBy in ['search', 'patch window']) {
+    testWidgets('drops the workspace lane when the $hiddenBy hides it', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final nodes = [
+        const CommitGraphNode(oid: 'side', parents: ['base']),
+        const CommitGraphNode(oid: 'head', parents: ['base']),
+        const CommitGraphNode(oid: 'base'),
+      ];
+      // The mapper lays out the full history with the workspace lane.
+      final graphs = buildCommitGraph(
+        nodes,
+        headId: 'head',
+        hasWorkspaceNode: true,
+      );
+      final searching = hiddenBy == 'search';
+      final shown = [
+        for (var index = 0; index < nodes.length; index++)
+          // A search hides HEAD in the main window, and hides the side branch
+          // while the patch window shows history without the workspace row.
+          if (nodes[index].oid != (searching ? 'head' : 'side'))
+            CommitViewData(
+              oid: nodes[index].oid,
+              shortOid: nodes[index].oid,
+              subject: nodes[index].oid,
+              author: 'Test',
+              relativeDate: 'today',
+              parents: nodes[index].parents,
+              graph: graphs[index],
+              isHead: nodes[index].oid == 'head',
+            ),
+      ];
+      final theme = ThemeData.light();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: theme,
+          home: Scaffold(
+            body: RepositoryHistoryPane(
+              repository: RepositoryViewData(
+                name: 'graph-fixture',
+                path: '/graph-fixture',
+                currentBranch: 'main',
+                headOid: 'head',
+                isWorkingTreeClean: false,
+                commits: shown,
+              ),
+              onSelected: (_) {},
+              includeUncommittedChanges: searching,
+            ),
+          ),
+        ),
+      );
+
+      final railColor = theme.colorScheme.onSurfaceVariant.toARGB32();
+      final cells = tester
+          .widgetList<CustomPaint>(
+            find.byKey(const ValueKey('commit-graph-canvas')),
+          )
+          .toList();
+      expect(cells, hasLength(shown.length));
+      for (final cell in cells) {
+        final canvas = TestRecordingCanvas();
+        cell.painter!.paint(canvas, const Size(96, 24));
+        expect(
+          canvas.invocations.where(
+            (call) =>
+                call.invocation.memberName == #drawRect &&
+                (call.invocation.positionalArguments[1] as Paint).color
+                        .toARGB32() ==
+                    railColor,
+          ),
+          isEmpty,
+        );
+      }
+      if (searching) {
+        final workspace = tester.widget<CustomPaint>(
+          find
+              .descendant(
+                of: find.byKey(const ValueKey('uncommitted-changes-row')),
+                matching: find.byType(CustomPaint),
+              )
+              .first,
+        );
+        final canvas = TestRecordingCanvas();
+        workspace.painter!.paint(canvas, const Size(96, 24));
+        expect(
+          canvas.invocations.where(
+            (call) => call.invocation.memberName == #drawRect,
+          ),
+          isEmpty,
+        );
+      } else {
+        // Search only hides rows: the hidden side branch still joins `base`.
+        final canvas = TestRecordingCanvas();
+        cells.last.painter!.paint(canvas, const Size(96, 24));
+        expect(
+          canvas.invocations.where(
+            (call) => call.invocation.memberName == #drawPath,
+          ),
+          isNotEmpty,
+        );
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('separates staged and unstaged files into labeled groups', (
     tester,
   ) async {
@@ -460,6 +588,7 @@ void main() {
                 RepositoryChangeViewData(
                   path: 'hello_sourcetree.py',
                   kind: RepositoryChangeKind.added,
+                  additions: 1,
                   isStaged: true,
                   isSelected: true,
                 ),
@@ -486,6 +615,12 @@ void main() {
       ),
     );
 
+    expect(find.text('A'), findsOneWidget);
+    expect(find.text('+1', findRichText: true), findsOneWidget);
+    expect(
+      tester.widget<Text>(find.text('+print("ready")')).style?.fontSize,
+      12,
+    );
     expect(find.text('已暂存文件'), findsOneWidget);
     expect(find.text('未暂存文件'), findsOneWidget);
     expect(find.byKey(const ValueKey('staged-files-header')), findsOneWidget);
@@ -718,6 +853,7 @@ void main() {
       ),
     );
 
+    expect(find.text('U'), findsOneWidget);
     final gesture = await tester.startGesture(
       tester.getCenter(find.text('hello_sourcetree.py')),
       kind: PointerDeviceKind.mouse,
@@ -1140,6 +1276,59 @@ void main() {
       menuSelection.map((change) => change.path),
       containsAll(<String>['one.py', 'two.py']),
     );
+  });
+
+  testWidgets('dragging a divider does not republish the file selection', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    var published = 0;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: RepositoryOverview(
+          data: const RepositoryOverviewViewData.ready(
+            RepositoryViewData(
+              name: 'playground',
+              path: '/tmp/playground',
+              currentBranch: 'main',
+              isWorkingTreeClean: false,
+              changes: [
+                RepositoryChangeViewData(
+                  path: 'one.py',
+                  kind: RepositoryChangeKind.modified,
+                ),
+              ],
+            ),
+          ),
+          callbacks: RepositoryOverviewCallbacks(
+            onChangeSelectionChanged: (_) => published++,
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('one.py'));
+    await tester.pump();
+    final before = published;
+    expect(before, greaterThan(0));
+
+    final gesture = await tester.startGesture(
+      tester.getCenter(find.bySemanticsLabel('调整引用导航宽度')),
+    );
+    for (var step = 0; step < 10; step++) {
+      await gesture.moveBy(const Offset(4, 0));
+      await tester.pump();
+    }
+    await gesture.up();
+    await tester.pump();
+    final divider = find.bySemanticsLabel('调整文件列表宽度');
+    if (divider.evaluate().isNotEmpty) {
+      await tester.drag(divider, const Offset(30, 0));
+      await tester.pump();
+    }
+
+    expect(published, before);
   });
 
   testWidgets('working-tree context menu routes delivered read-only actions', (

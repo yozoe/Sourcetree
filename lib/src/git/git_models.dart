@@ -536,6 +536,25 @@ final class GitPushOptions {
   final bool pushTags;
 }
 
+/// One commit and its destination branch selected for a revision push.
+/// 中文：推送单个修订版本时选择的提交及其远端目标分支。
+final class GitPushRevisionOptions {
+  const GitPushRevisionOptions({
+    required this.remoteName,
+    required this.remoteBranch,
+    required this.objectId,
+  });
+
+  /// The configured remote receiving the commit.
+  final String remoteName;
+
+  /// The destination branch name without the remote prefix.
+  final String remoteBranch;
+
+  /// The commit that the destination branch will point to.
+  final String objectId;
+}
+
 /// Options selected when creating one tag from a historical commit.
 /// 中文：从历史提交创建单个标签时选择的选项。
 final class GitCreateTagOptions {

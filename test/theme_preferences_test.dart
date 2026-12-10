@@ -105,6 +105,27 @@ void main() {
       expect(theme.colorScheme.surface, tokens.bgApp);
       expect(theme.colorScheme.surfaceContainerLowest, tokens.bgPanel);
       expect(theme.colorScheme.surfaceContainerHigh, tokens.bgHover);
+      expect(theme.hoverColor, tokens.bgHover);
+      for (final surface in [
+        tokens.bgPanel,
+        tokens.bgRaised,
+        tokens.bgToolbar,
+        tokens.bgSelectedMuted,
+      ]) {
+        for (final (foreground, minimum) in [
+          (tokens.textSubtle, 4.5),
+          (tokens.accentRing, 3.0),
+        ]) {
+          final a = foreground.computeLuminance();
+          final b = surface.computeLuminance();
+          final ratio = a > b ? (a + .05) / (b + .05) : (b + .05) / (a + .05);
+          expect(
+            ratio,
+            greaterThanOrEqualTo(minimum),
+            reason: '$brightness: $foreground on $surface',
+          );
+        }
+      }
       expect(theme.colorScheme.primary, tokens.accent);
       expect(theme.colorScheme.onPrimary, tokens.textOnAccent);
       expect(theme.colorScheme.outlineVariant, tokens.border);
@@ -117,6 +138,29 @@ void main() {
     expect(GitDesktopColors.light.lanes, hasLength(8));
     expect(GitDesktopColors.dark.accent, const Color(0xFF2CC4E0));
   });
+
+  test(
+    'Git counts meet 4.5:1 contrast for focused and unfocused file rows',
+    () {
+      for (final tokens in [GitDesktopColors.light, GitDesktopColors.dark]) {
+        for (final background in [
+          tokens.bgPanel,
+          tokens.bgSelected,
+          tokens.bgSelectedMuted,
+        ]) {
+          for (final foreground in [tokens.gitAdded, tokens.gitDeleted]) {
+            final a = foreground.computeLuminance();
+            final b = background.computeLuminance();
+            expect(
+              (a > b ? (a + .05) / (b + .05) : (b + .05) / (a + .05)),
+              greaterThanOrEqualTo(4.5),
+              reason: '$foreground on $background',
+            );
+          }
+        }
+      }
+    },
+  );
 }
 
 final class _DelayedThemePreferencesStore

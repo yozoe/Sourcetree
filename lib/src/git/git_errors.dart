@@ -12,6 +12,9 @@ enum GitErrorKind {
   invalidRevision,
   indexLocked,
   conflicts,
+
+  /// The paused commit has no remaining changes. 中文：当前提交已没有可提交的改动。
+  emptyCommit,
   authentication,
   authorization,
   network,

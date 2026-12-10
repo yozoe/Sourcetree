@@ -15,11 +15,18 @@ import 'repository_change_monitor.dart';
 
 part 'repository_session_tasks.dart';
 
+/// Shown when an interactive rebase stops at an edit step.
+/// 中文：交互式变基停在“编辑”步骤时的提示。
+const rebasePausedMessage = '变基已在“编辑”步骤暂停。修改并暂存后选择继续变基，或中止变基。';
+
+/// Shown when a paused commit has nothing left to commit.
+/// 中文：暂停的提交没有可提交内容时的提示。
+const emptyPausedCommitMessage = '当前提交的改动已存在于分支中，没有可提交的内容。可以跳过此提交，或中止操作。';
+
 /// Provides the Git runner used by repository-workspace providers.
 ///
 /// 中文：提供仓库工作区各 provider 共用的 Git runner；具体的读取、写入、刷新和
 /// 生命周期协调由对应的仓库会话 controller 负责。
-
 final gitRunnerProvider = Provider<GitRunner>((Ref ref) => GitRunner());
 
 final gitRepositoryInspectorProvider = Provider<GitRepositoryInspector>(
@@ -379,6 +386,18 @@ final class RepositorySessionState {
   final String? gitVersion;
   final String? message;
   final String? technicalDetails;
+
+  /// 中文：暂停的遴选或回滚是否既无冲突也无已暂存改动，此时 Git 没有可提交的内容。
+  ///
+  /// English: Whether a paused cherry-pick or revert has neither conflicts
+  /// nor staged changes, leaving Git nothing to commit.
+  bool get isPausedCommitEmpty =>
+      (operationState == GitRepositoryOperationState.cherryPick ||
+          operationState == GitRepositoryOperationState.revert) &&
+      (status?.entries.every(
+            (entry) => !entry.hasStagedChange && !entry.isConflicted,
+          ) ??
+          false);
 
   /// 中文：以传入字段创建新的不可变会话状态；未传入字段保留原值，`clear*` 标志会显式清除对应选择、Diff 或错误信息。
   ///
@@ -1999,12 +2018,21 @@ final class RepositorySessionController
         outcome: succeeded
             ? RepositoryOperationOutcome.succeeded
             : RepositoryOperationOutcome.uncertain,
-        message: succeeded ? '已拉取更新。' : '拉取可能已完成，但本地刷新失败；请刷新确认当前分支状态。',
+        message: !succeeded
+            ? '拉取可能已完成，但本地刷新失败；请刷新确认当前分支状态。'
+            : state.operationState == GitRepositoryOperationState.merge
+            ? '已拉取更新并合并，但尚未提交；请检查后从“动作”菜单继续或中止合并。'
+            : '已拉取更新。',
       );
       return succeeded;
     } on Object catch (error, stackTrace) {
       await refresh();
-      final message = _friendlyError(error);
+      final hasConflicts = state.status?.conflictedEntries.isNotEmpty ?? false;
+      final message = !hasConflicts
+          ? _friendlyError(error)
+          : state.operationState == GitRepositoryOperationState.rebase
+          ? '拉取时变基遇到冲突。请解决冲突并暂存后继续，或选择中止变基。'
+          : '拉取时合并遇到冲突。请处理并暂存冲突后，从“动作”菜单继续或中止合并。';
       state = state.copyWith(
         phase: RepositorySessionPhase.error,
         isPullRunning: false,
@@ -2100,7 +2128,11 @@ final class RepositorySessionController
             ? RepositoryOperationOutcome.succeeded
             : RepositoryOperationOutcome.uncertain,
         message: succeeded
-            ? (abort ? '已中止变基。' : '已继续变基。')
+            ? abort
+                  ? '已中止变基。'
+                  : state.operationState == GitRepositoryOperationState.rebase
+                  ? rebasePausedMessage
+                  : '已继续变基。'
             : '变基恢复可能已完成，但本地刷新失败；请刷新确认当前操作状态。',
       );
       return succeeded;
@@ -2144,6 +2176,19 @@ final class RepositorySessionController
     ),
   );
 
+  /// 中文：跳过没有可提交内容的遴选提交，并重新读取仓库状态。
+  /// English: Skips a paused cherry-pick commit that has nothing left to commit, then
+  /// refreshes the Git-backed state.
+  Future<bool> skipCherryPick() => _trackBooleanGitTask(
+    () => _finishPausedRepositoryOperation(
+      expectedState: GitRepositoryOperationState.cherryPick,
+      successMessage: '已跳过此提交。',
+      conflictMessage: '遴选仍有冲突。',
+      run: (repository, cancellation) =>
+          _writer.skipCherryPick(repository, cancellationToken: cancellation),
+    ),
+  );
+
   /// Aborts a paused cherry-pick and restores its pre-pick branch state.
   /// 中文：中止暂停的遴选并恢复遴选前状态。
   Future<bool> abortCherryPick() => _trackBooleanGitTask(
@@ -2165,6 +2210,19 @@ final class RepositorySessionController
       conflictMessage: '回滚仍有冲突。请解决冲突并暂存后继续，或选择中止回滚。',
       run: (repository, cancellation) =>
           _writer.continueRevert(repository, cancellationToken: cancellation),
+    ),
+  );
+
+  /// 中文：跳过没有可提交内容的回滚提交，并重新读取仓库状态。
+  /// English: Skips a paused revert commit that has nothing left to commit, then
+  /// refreshes the Git-backed state.
+  Future<bool> skipRevert() => _trackBooleanGitTask(
+    () => _finishPausedRepositoryOperation(
+      expectedState: GitRepositoryOperationState.revert,
+      successMessage: '已跳过此提交。',
+      conflictMessage: '回滚仍有冲突。',
+      run: (repository, cancellation) =>
+          _writer.skipRevert(repository, cancellationToken: cancellation),
     ),
   );
 
@@ -2224,6 +2282,10 @@ final class RepositorySessionController
       final message =
           error is GitCommandException && error.kind == GitErrorKind.conflicts
           ? conflictMessage
+          : error is GitCommandException &&
+                error.kind == GitErrorKind.emptyCommit &&
+                state.operationState == expectedState
+          ? emptyPausedCommitMessage
           : _friendlyError(error);
       state = state.copyWith(
         phase: RepositorySessionPhase.error,
@@ -2356,21 +2418,74 @@ final class RepositorySessionController
     if (!_isInsideTrackedGitTask) {
       return _trackBooleanGitTask(() => pushWithOptions(options));
     }
-    final repository = state.repository;
-    final repositoryGeneration = _repositoryGeneration;
     final selectedLocalBranches = options.branches
         .map((branch) => branch.localBranch.trim())
         .toSet();
-    if (repository == null ||
-        state.phase == RepositorySessionPhase.loading ||
-        _isShuttingDown ||
-        _pushPreflightInProgress ||
-        _pushCancellation != null ||
-        (selectedLocalBranches.isEmpty && !options.pushTags) ||
+    if ((selectedLocalBranches.isEmpty && !options.pushTags) ||
         selectedLocalBranches.any((name) => name.isEmpty) ||
         !selectedLocalBranches.every(
           (name) => state.localBranches.any((branch) => branch.name == name),
         )) {
+      return false;
+    }
+    return _pushToRemote(
+      options.remoteName,
+      (repository, cancellation, environment) => _writer.pushBranches(
+        repository,
+        options: options,
+        cancellationToken: cancellation,
+        environment: environment,
+      ),
+    );
+  }
+
+  /// 中文：只将所选提交及其祖先推送到一个远端分支，完成后刷新 Git 状态；不强制更新。
+  ///
+  /// English: Pushes only the selected commit and its ancestors to one remote
+  /// branch without forcing, then refreshes the Git-backed state.
+  Future<bool> pushRevision(GitPushRevisionOptions options) async {
+    if (!_isInsideTrackedGitTask) {
+      return _trackBooleanGitTask(() => pushRevision(options));
+    }
+    if (options.remoteBranch.trim().isEmpty ||
+        !state.historyCommits.any(
+          (commit) => commit.objectId == options.objectId,
+        )) {
+      return false;
+    }
+    return _pushToRemote(
+      options.remoteName,
+      (repository, cancellation, environment) => _writer.pushRevision(
+        repository,
+        remoteName: options.remoteName,
+        remoteBranch: options.remoteBranch,
+        objectId: options.objectId,
+        cancellationToken: cancellation,
+        environment: environment,
+      ),
+    );
+  }
+
+  /// 中文：校验远端仍然存在后执行一次可取消的推送，并统一处理认证、刷新和错误状态。
+  ///
+  /// English: Runs one cancellable push after confirming that the remote still
+  /// exists, with shared authentication, refresh, and error handling.
+  Future<bool> _pushToRemote(
+    String remoteName,
+    Future<void> Function(
+      GitRepository repository,
+      GitCancellationToken cancellation,
+      Map<String, String> environment,
+    )
+    push,
+  ) async {
+    final repository = state.repository;
+    final repositoryGeneration = _repositoryGeneration;
+    if (repository == null ||
+        state.phase == RepositorySessionPhase.loading ||
+        _isShuttingDown ||
+        _pushPreflightInProgress ||
+        _pushCancellation != null) {
       return false;
     }
     _pushPreflightInProgress = true;
@@ -2396,7 +2511,7 @@ final class RepositorySessionController
         _pushCancellation != null) {
       return false;
     }
-    if (!remoteNames.contains(options.remoteName.trim())) return false;
+    if (!remoteNames.contains(remoteName.trim())) return false;
 
     final cancellation = GitCancellationToken();
     _pushCancellation = cancellation;
@@ -2412,12 +2527,7 @@ final class RepositorySessionController
     try {
       await _runWithAskPassSession(
         cancellation: cancellation,
-        run: (environment) => _writer.pushBranches(
-          repository,
-          options: options,
-          cancellationToken: cancellation,
-          environment: environment,
-        ),
+        run: (environment) => push(repository, cancellation, environment),
       );
       await refresh();
       final succeeded = state.phase == RepositorySessionPhase.ready;
@@ -2490,6 +2600,39 @@ final class RepositorySessionController
       registration.dispose();
       promptCoordinator.cancel();
       await session.close();
+    }
+  }
+
+  /// 中文：为单次远端标签或分支写入启用认证弹窗，并复用推送的进度与取消入口；
+  /// 已有推送在进行时直接拒绝，不接管其取消入口和进度状态。
+  ///
+  /// English: Enables credential prompts for one remote tag or branch write and
+  /// reuses the push progress and cancellation controls while it runs. Refuses
+  /// to start while another push is running, so that push keeps its
+  /// cancellation and progress state.
+  Future<void> _runRemoteRefMutation(
+    Future<void> Function(
+      GitCancellationToken cancellation,
+      Map<String, String> environment,
+    )
+    run,
+  ) async {
+    if (_pushCancellation != null || _pushPreflightInProgress) {
+      throw const GitException('另一个推送仍在进行，请等待其完成或取消后再试。');
+    }
+    final cancellation = GitCancellationToken();
+    _pushCancellation = cancellation;
+    state = state.copyWith(isPushRunning: true);
+    try {
+      await _runWithAskPassSession(
+        cancellation: cancellation,
+        run: (environment) => run(cancellation, environment),
+      );
+    } finally {
+      if (identical(_pushCancellation, cancellation)) {
+        _pushCancellation = null;
+      }
+      if (ref.mounted) state = state.copyWith(isPushRunning: false);
     }
   }
 
@@ -3534,9 +3677,9 @@ final class RepositorySessionController
     final operation = _startOperation(RepositoryOperationKind.file);
     try {
       if (change.isStaged) {
-        await _writer.unstagePath(
+        await _writer.unstagePaths(
           repository,
-          entry.path,
+          _pathsToUnstage(entry),
           isUnbornBranch: status.branch.isUnborn,
         );
       } else {
@@ -3576,6 +3719,16 @@ final class RepositorySessionController
       );
     }
   }
+
+  /// 中文：返回取消暂存一个条目所需的路径；重命名必须同时包含旧路径，否则旧文件的
+  /// 删除会残留在索引中。
+  ///
+  /// English: Returns the paths needed to unstage an entry. A rename includes
+  /// its old path so that the old file's deletion does not stay in the index.
+  List<GitPath> _pathsToUnstage(GitStatusEntry entry) => [
+    entry.path,
+    if (entry.kind == GitFileStatusKind.renamed) ?entry.originalPath,
+  ];
 
   /// 中文：批量切换文件组的暂存状态，一次刷新工作区。
   /// English: Stages or unstages a whole change group and refreshes once.
@@ -3626,15 +3779,14 @@ final class RepositorySessionController
     );
     final operation = _startOperation(RepositoryOperationKind.file);
     try {
-      final paths = [for (final entry in entries) entry.path];
       if (stage) {
-        await _writer.stagePaths(repository, paths);
+        await _writer.stagePaths(repository, [
+          for (final entry in entries) entry.path,
+        ]);
       } else {
-        await _writer.unstagePaths(
-          repository,
-          paths,
-          isUnbornBranch: status.branch.isUnborn,
-        );
+        await _writer.unstagePaths(repository, [
+          for (final entry in entries) ..._pathsToUnstage(entry),
+        ], isUnbornBranch: status.branch.isUnborn);
       }
       final succeeded = await _finishWorkingTreeMutation(
         repository: repository,
@@ -5510,22 +5662,24 @@ final class RepositorySessionController
         !await _isCurrentStash(stash)) {
       return false;
     }
+    var restoredIndex = true;
     return _runStashMutation(
       successMessage: pop ? '已恢复并弹出贮藏。' : '已恢复贮藏。',
+      resolveSuccessMessage: () => restoredIndex
+          ? null
+          : pop
+          ? '已恢复贮藏内容，但无法还原原有的暂存状态，所有改动均为未暂存；贮藏已保留，确认无误后可再删除。'
+          : '已恢复贮藏内容，但无法还原原有的暂存状态，所有改动均为未暂存。',
       conflictMessage: pop
           ? '恢复贮藏时发生冲突；贮藏已保留，请解决冲突后继续。'
           : '恢复贮藏时发生冲突；贮藏仍已保留，请解决冲突后继续。',
-      write: (repository, cancellation) => pop
-          ? _writer.popStash(
-              repository,
-              stashReference: stash.reference,
-              cancellationToken: cancellation,
-            )
-          : _writer.applyStash(
-              repository,
-              stashReference: stash.reference,
-              cancellationToken: cancellation,
-            ),
+      write: (repository, cancellation) async {
+        restoredIndex = await (pop ? _writer.popStash : _writer.applyStash)(
+          repository,
+          stashReference: stash.reference,
+          cancellationToken: cancellation,
+        );
+      },
     );
   }
 
@@ -5562,6 +5716,7 @@ final class RepositorySessionController
   Future<bool> _runStashMutation({
     required String successMessage,
     String? conflictMessage,
+    String? Function()? resolveSuccessMessage,
     required Future<void> Function(GitRepository, GitCancellationToken) write,
   }) async {
     final repository = state.repository;
@@ -5587,7 +5742,7 @@ final class RepositorySessionController
             ? RepositoryOperationOutcome.succeeded
             : RepositoryOperationOutcome.uncertain,
         message: succeeded
-            ? successMessage
+            ? resolveSuccessMessage?.call() ?? successMessage
             : '贮藏操作可能已完成，但本地刷新失败；请刷新确认贮藏和工作区状态。',
       );
       return succeeded;
@@ -5792,10 +5947,14 @@ final class RepositorySessionController
       );
       localTagCreated = true;
       if (pushRemote != null) {
-        await _writer.pushTag(
-          repository,
-          remoteName: pushRemote,
-          tagName: name,
+        await _runRemoteRefMutation(
+          (cancellation, environment) => _writer.pushTag(
+            repository,
+            remoteName: pushRemote,
+            tagName: name,
+            cancellationToken: cancellation,
+            environment: environment,
+          ),
         );
       }
       await refresh();
@@ -5882,10 +6041,14 @@ final class RepositorySessionController
     var remoteDeleted = false;
     try {
       if (remote != null) {
-        await _writer.deleteRemoteTag(
-          repository,
-          remoteName: remote,
-          tagName: name,
+        await _runRemoteRefMutation(
+          (cancellation, environment) => _writer.deleteRemoteTag(
+            repository,
+            remoteName: remote,
+            tagName: name,
+            cancellationToken: cancellation,
+            environment: environment,
+          ),
         );
         remoteDeleted = true;
       }
@@ -6301,7 +6464,14 @@ final class RepositorySessionController
         completedCount++;
       }
       for (final name in remoteNames) {
-        await _writer.deleteRemoteBranch(repository, remoteName: name);
+        await _runRemoteRefMutation(
+          (cancellation, environment) => _writer.deleteRemoteBranch(
+            repository,
+            remoteName: name,
+            cancellationToken: cancellation,
+            environment: environment,
+          ),
+        );
         completedCount++;
       }
       await refresh();
@@ -7044,7 +7214,11 @@ final class RepositorySessionController
         outcome: succeeded
             ? RepositoryOperationOutcome.succeeded
             : RepositoryOperationOutcome.uncertain,
-        message: succeeded ? successMessage : '操作可能已完成，但本地刷新失败；请刷新确认当前仓库状态。',
+        message: !succeeded
+            ? '操作可能已完成，但本地刷新失败；请刷新确认当前仓库状态。'
+            : state.operationState == GitRepositoryOperationState.rebase
+            ? rebasePausedMessage
+            : successMessage,
       );
       return succeeded;
     } on Object catch (error, stackTrace) {
@@ -7052,6 +7226,10 @@ final class RepositorySessionController
       final hasConflicts = state.status?.conflictedEntries.isNotEmpty ?? false;
       final message = hasConflicts && conflictMessage != null
           ? conflictMessage
+          : error is GitCommandException &&
+                error.kind == GitErrorKind.emptyCommit &&
+                state.operationState != GitRepositoryOperationState.none
+          ? emptyPausedCommitMessage
           : _friendlyError(error);
       state = state.copyWith(
         phase: RepositorySessionPhase.error,
@@ -7118,6 +7296,7 @@ final class RepositorySessionController
         GitErrorKind.authorization => '当前凭据没有执行此操作的权限。',
         GitErrorKind.network => '无法连接远端，请检查网络和代理设置。',
         GitErrorKind.conflicts => '仓库存在需要处理的冲突。',
+        GitErrorKind.emptyCommit => '没有可提交的改动，当前分支已包含相同内容。',
         GitErrorKind.cancelled => 'Git 操作已取消。',
         _ => _redactSensitiveText(error.message),
       };

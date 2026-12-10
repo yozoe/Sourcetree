@@ -11,7 +11,7 @@ Git Desktop 是信息密度很高的三栏 macOS Git 客户端。界面本身保
 | 颜色 | `GitDesktopColors` | 注册为 `ThemeExtension`，组件用 `GitDesktopColors.of(context)` 读取；`light` / `dark` 两套 |
 | 间距 | `GitDesktopSpace` | `s2` `s4` `s6` `s8` `s12` `s16` `s24` `s32`（4px 网格） |
 | 圆角 | `GitDesktopRadius` | `xs` 3、`sm` 5、`md` 8、`lg` 12、`full` 999 |
-| 尺寸 | `GitDesktopSize` | 行高、控件高度、图标尺寸、车道间距与节点大小 |
+| 尺寸 | `GitDesktopSize` | 行高、默认侧栏宽度（`sidebarWidth`）、控件高度、图标尺寸、车道间距与节点大小 |
 | 图标 | `GitDesktopIcons` | 自绘线性图标字体，配合 `Icon` 使用；由 `design_tokens.dart` 一并导出 |
 
 `buildGitDesktopTheme`（`lib/src/app/git_desktop_theme.dart`）把这些 token 映射到 Material
@@ -40,10 +40,12 @@ Git Desktop 是信息密度很高的三栏 macOS Git 客户端。界面本身保
 - 交互：悬停 `bgHover`；有焦点窗格中的选中行 `bgSelected`，失去焦点后 `bgSelectedMuted`。
 - 强调色：填充用 `accent` 配 `textOnAccent`；链接和面板上的强调文字用 `accentText`；信息提示底色和本地分支徽标用 `accentSoft`；键盘焦点环用 `accentRing`。
 - 反馈：`success`、`warning`、`danger`，各自带 `*Soft` 作为提示条底色。
-- Git 状态：`gitAdded`、`gitModified`、`gitDeleted`、`gitRenamed`、`gitConflict`、`gitUntracked`，只用于状态字母、增删计数和 Diff 符号。
+- Git 状态：`gitAdded`、`gitModified`、`gitDeleted`、`gitRenamed`、`gitConflict`、`gitUntracked`，只用于状态字母、增删计数和 Diff 符号。增删计数在面板底色、聚焦选中和失焦选中底色上均须达到 4.5:1。
 - Diff：整行用 `diffAddBg` / `diffDelBg`，行内变更词用 `diffAddWord` / `diffDelWord`，Hunk 标题用 `diffHunkBg`。
+- 提交图：当前分支的车道色不分给旁支。图栏宽度放不下全部车道时，折叠栏用中性色“···”和空心节点表示，栏内不画连线。
 - 引用：本地分支徽标沿用所在车道色，远端分支用 `refRemoteBg` / `refRemoteFg`，标签用 `refTagBg` / `refTagFg`，游离 HEAD 用 `warning`。
-- 提交图：`lane1` … `lane8` 从左到右分配，`lane1` 固定给 HEAD 谱系，第九条及以后的路径折叠进 `lane8`。
+- 提交图：`lane1` 固定给当前分支的 HEAD 谱系，其余车道色按路径出现的顺序分配，优先避开正在使用的颜色，用完后循环。
+- 提交图连线宽 2px，节点为 `GitDesktopSize.nodeSize`（9px）实心圆点，转折处圆角；合并与汇入连线跨过其他车道时，在被跨过的线上留出背景色间隙。完整的布局与绘制规则见 [COMMIT_GRAPH.md](COMMIT_GRAPH.md)。
 - `brandCyan`、`brandViolet`、`brandPink`、`brandInk` 复现应用图标，只用于关于窗口、引导和宣传，不表示界面状态。
 - 每个文字 token 与其用途说明中的表面对比度不低于 4.5:1（浅色、深色均是）；车道线、复选框边框和焦点环不低于 3:1。
 

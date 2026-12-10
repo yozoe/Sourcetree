@@ -443,6 +443,57 @@ class RunnerTests: XCTestCase {
     )
   }
 
+  func testTabDragDetachesOrReordersAtReleaseAndEscapeCancels() throws {
+    var moves = [Int]()
+    var drops = [NSPoint]()
+    var clicks = 0
+    let strip = GitDesktopWorkspaceTabStripView(tabs: ["First", "Second"].map { title in
+      GitDesktopWorkspaceTabDefinition(
+        title: title, isSelected: title == "Second", closeAction: {},
+        moveAction: { moves.append($0) }, detachAction: { drops.append($0) },
+        action: { clicks += 1 }
+      )
+    })
+    let host = NSWindow(
+      contentRect: NSRect(x: 200, y: 200, width: 400, height: 29),
+      styleMask: [.titled], backing: .buffered, defer: false
+    )
+    host.isReleasedWhenClosed = false
+    host.contentView = strip
+    host.makeKeyAndOrderFront(nil)
+    defer { host.close() }
+    XCTAssertTrue(host.isVisible)
+    strip.layoutSubtreeIfNeeded()
+    let start = NSPoint(x: 80, y: 14)
+    let outside = NSPoint(x: 120, y: -60)
+    let inside = NSPoint(x: 390, y: 14)
+    func mouse(_ type: NSEvent.EventType, _ point: NSPoint) throws -> NSEvent {
+      try XCTUnwrap(NSEvent.mouseEvent(
+        with: type, location: point, modifierFlags: [], timestamp: 0,
+        windowNumber: host.windowNumber, context: nil, eventNumber: 0,
+        clickCount: 1, pressure: 1
+      ))
+    }
+    func drag(_ end: NSEvent) throws {
+      NSApp.postEvent(end, atStart: true)
+      NSApp.postEvent(try mouse(.leftMouseDragged, outside), atStart: true)
+      strip.tabButtons[0].mouseDown(with: try mouse(.leftMouseDown, start))
+    }
+    try drag(mouse(.leftMouseUp, outside))
+    XCTAssertEqual(drops, [host.convertPoint(toScreen: outside)])
+    try drag(mouse(.leftMouseUp, inside))
+    XCTAssertEqual(moves, [1])
+    try drag(mouse(.leftMouseUp, NSPoint(x: 80, y: -2)))
+    try drag(XCTUnwrap(NSEvent.keyEvent(
+      with: .keyDown, location: outside, modifierFlags: [], timestamp: 0,
+      windowNumber: host.windowNumber, context: nil, characters: "\u{1b}",
+      charactersIgnoringModifiers: "\u{1b}", isARepeat: false, keyCode: 53
+    )))
+    XCTAssertEqual(drops.count, 1)
+    XCTAssertEqual(moves, [1])
+    XCTAssertEqual(clicks, 0)
+  }
+
   func testWorkspaceTabDropIndexAndMovePreserveExpectedOrder() {
     XCTAssertEqual(
       gitDesktopWorkspaceTabDropIndex(
@@ -498,6 +549,112 @@ class RunnerTests: XCTestCase {
     )
   }
 
+  @MainActor
+  func testTitleBarDropMergesOnlyTheTargetAndPreservesItsFrame() async throws {
+    let suite = "git-desktop-drag-merge-\(UUID().uuidString)"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = GitDesktopWorkspaceRestoreStore(defaults: defaults)
+    let coordinator = WindowCoordinator(
+      workspaceRestoreStore: store,
+      repositoryLibraryPendingStore: GitDesktopRepositoryLibraryPendingStore(defaults: defaults),
+      windowSizeStore: GitDesktopWindowSizeStore(defaults: defaults)
+    )
+    let controllers = try (0..<4).map { _ in
+      try WorkspaceFlutterWindowController(repositoryPath: nil, initialAction: nil, coordinator: coordinator)
+    }
+    defer { controllers.forEach { $0.close() } }
+    let windows = try controllers.enumerated().map { index, controller in
+      coordinator.registerRepository("/tmp/drop-\(index)", for: controller)
+      let window = try XCTUnwrap(controller.window as? MainFlutterWindow)
+      window.orderFront(nil)
+      return window
+    }
+    func titlePoint(_ window: NSWindow) -> NSPoint {
+      NSPoint(x: window.frame.midX, y: window.frame.maxY - 8)
+    }
+    let source = windows[0], target = windows[1]
+    let frame = target.frame
+    source.setFrameOrigin(NSPoint(x: frame.minX + 12, y: frame.minY - 60))
+    XCTAssertFalse(coordinator.mergeDroppedWorkspace(source, onto: source, at: titlePoint(source)))
+    XCTAssertFalse(coordinator.mergeDroppedWorkspace(source, onto: target, at: NSPoint(x: frame.midX, y: frame.midY)))
+    target.orderFront(nil)
+    source.orderFront(nil)
+    func sendTitleDragEvent(_ type: NSEvent.EventType, at point: NSPoint) throws {
+      let event = try XCTUnwrap(NSEvent.mouseEvent(
+        with: type, location: source.convertPoint(fromScreen: point), modifierFlags: [],
+        timestamp: 0, windowNumber: source.windowNumber, context: nil, eventNumber: 0,
+        clickCount: 1, pressure: 1
+      ))
+      controllers[0].handleMergeDragEvent(event, in: source)
+    }
+    try sendTitleDragEvent(.leftMouseDown, at: titlePoint(source))
+    source.setFrame(frame.offsetBy(dx: 7, dy: 0), display: true)
+    target.order(.below, relativeTo: source.windowNumber)
+    for _ in 0..<60 where NSWindow.windowNumber(
+      at: titlePoint(target), belowWindowWithWindowNumber: source.windowNumber
+    ) != target.windowNumber {
+      try await Task.sleep(nanoseconds: 20_000_000)
+    }
+    XCTAssertEqual(NSWindow.windowNumber(at: titlePoint(target), belowWindowWithWindowNumber: source.windowNumber),
+                   target.windowNumber)
+    try sendTitleDragEvent(.leftMouseDragged, at: titlePoint(target))
+    XCTAssertEqual(controllers[0].mergePreview?.insertionIndex, 1)
+    XCTAssertTrue(store.snapshot.mergedWorkspacePaths.isEmpty)
+    try sendTitleDragEvent(.leftMouseDragged, at: NSPoint(x: frame.midX, y: frame.midY))
+    XCTAssertNil(controllers[0].mergePreview?.insertionIndex)
+    try sendTitleDragEvent(.leftMouseDragged, at: titlePoint(target))
+    try sendTitleDragEvent(.leftMouseUp, at: titlePoint(target))
+    XCTAssertNil(controllers[0].mergePreview)
+    XCTAssertEqual(source.frame, frame)
+    XCTAssertTrue(source.isVisible)
+    XCTAssertFalse(target.isVisible)
+    XCTAssertNil(windows[2].workspaceTabStripView)
+    XCTAssertEqual(store.snapshot.mergedWorkspacePaths, ["/tmp/drop-1", "/tmp/drop-0"])
+    XCTAssertFalse(coordinator.mergeDroppedWorkspace(windows[2], onto: windows[3], at: titlePoint(windows[3])))
+    let stripPoint = NSPoint(x: frame.midX, y: source.contentRect(forFrameRect: frame).maxY - 12)
+    controllers[2].showMergeDragHint(target: source, at: stripPoint)
+    XCTAssertEqual(controllers[2].mergePreview?.insertionIndex, 1)
+    XCTAssertTrue(coordinator.mergeDroppedWorkspace(windows[2], onto: source, at: stripPoint))
+    XCTAssertEqual(store.snapshot.mergedWorkspacePaths, ["/tmp/drop-1", "/tmp/drop-2", "/tmp/drop-0"])
+    let leftPoint = NSPoint(x: windows[3].frame.minX + 5, y: windows[3].frame.maxY - 8)
+    controllers[2].showMergeDragHint(target: windows[3], at: leftPoint)
+    XCTAssertEqual(controllers[2].mergePreview?.incomingTitles.count, 3)
+    XCTAssertEqual(controllers[2].mergePreview?.insertionIndex, 0)
+    controllers[3].close()
+    XCTAssertFalse(controllers[2].mergePreview?.isVisible ?? false)
+    XCTAssertFalse(coordinator.mergeDroppedWorkspace(windows[2], onto: windows[3], at: titlePoint(windows[3])))
+  }
+
+  @MainActor
+  func testMergePreviewMakesRoomAndCanRetargetDuringRetraction() async throws {
+    let target = MainFlutterWindow(contentRect: NSRect(x: 50, y: 50, width: 600, height: 300),
+                                   styleMask: [.titled], backing: .buffered, defer: false)
+    target.isReleasedWhenClosed = false
+    defer { target.close() }
+    let preview = GitDesktopWindowMergePreview(
+      target: target, existing: ["A", "B"], incoming: ["C"], active: 0
+    )
+    defer { preview.orderOut(nil) }
+    preview.showInsertion(at: 1)
+    preview.retract()
+    preview.showInsertion(at: 0)
+    let tabs = try XCTUnwrap(preview.contentView?.subviews)
+    for _ in 0..<100 where tabs.map({ $0.frame.minX }) != [200, 400, 0] {
+      try await Task.sleep(nanoseconds: 30_000_000)
+    }
+    XCTAssertTrue(preview.isVisible)
+    XCTAssertTrue(preview.ignoresMouseEvents)
+    XCTAssertEqual(tabs.map { $0.frame.minX }, [200, 400, 0])
+    XCTAssertEqual(tabs.map { $0.frame.width }, [200, 200, 200])
+    preview.retract()
+    for _ in 0..<100 where preview.isVisible {
+      try await Task.sleep(nanoseconds: 30_000_000)
+    }
+    XCTAssertFalse(preview.isVisible)
+    XCTAssertEqual(tabs.map { $0.frame.width }, [300, 300, 0])
+  }
+
   func testRapidWorkspaceTabSwitchingKeepsOneCurrentEngine() throws {
     let coordinator = WindowCoordinator()
     let controllers = try (0..<3).map { index in
@@ -550,6 +707,14 @@ class RunnerTests: XCTestCase {
   }
 
   func testDetachedWindowFrameStaysInsideVisibleScreen() {
+    XCTAssertEqual(
+      gitDesktopDetachedWindowFrame(
+        currentFrame: NSRect(x: 100, y: 100, width: 600, height: 400),
+        visibleFrame: NSRect(x: -1280, y: 25, width: 1280, height: 775),
+        dropPoint: NSPoint(x: -720, y: 640)
+      ),
+      NSRect(x: -1020, y: 252, width: 600, height: 400)
+    )
     XCTAssertEqual(
       gitDesktopDetachedWindowFrame(
         currentFrame: NSRect(x: -1180, y: 80, width: 900, height: 650),
@@ -626,7 +791,17 @@ class RunnerTests: XCTestCase {
     XCTAssertTrue(coordinator.toggleMergedWorkspaceTabStrip(from: windows[1]))
     XCTAssertTrue(windows.allSatisfy { $0.workspaceTabStripView != nil })
 
-    XCTAssertTrue(coordinator.detachMergedWorkspace(windows[1]))
+    let selected = try XCTUnwrap(windows.first(where: { $0.isVisible }))
+    XCTAssertFalse(selected === windows[1])
+    let groupFrame = selected.frame
+    let dropPoint = NSPoint(x: groupFrame.midX, y: groupFrame.midY)
+    XCTAssertTrue(coordinator.detachMergedWorkspace(windows[1], at: dropPoint))
+    XCTAssertEqual(selected.frame, groupFrame)
+    XCTAssertTrue(selected.isVisible)
+    XCTAssertEqual(
+      selected.workspaceTabStripView?.tabButtons.first(where: \.isSelectedTab)?.title,
+      selected.title
+    )
     XCTAssertNil(windows[1].workspaceTabStripView)
     XCTAssertNotNil(controllers[1].window)
     XCTAssertEqual(
@@ -653,6 +828,140 @@ class RunnerTests: XCTestCase {
     XCTAssertTrue(coordinator.detachMergedWorkspace(remaining))
     XCTAssertTrue(windows.allSatisfy { $0.workspaceTabStripView == nil })
     XCTAssertTrue(controllers.allSatisfy { $0.window != nil })
+  }
+
+  func testTabDragFrameKeepsGrabPointAndStaysBelowMenuBar() {
+    let visible = NSRect(x: 0, y: 25, width: 1280, height: 775)
+    let size = NSSize(width: 600, height: 400)
+    XCTAssertEqual(
+      gitDesktopTabDragWindowFrame(
+        size: size, pointer: NSPoint(x: 700, y: 500), grabX: 450, visibleFrame: visible
+      ),
+      NSRect(x: 250, y: 112, width: 600, height: 400)
+    )
+    // Only the top edge is limited; a native drag may leave the other edges.
+    XCTAssertEqual(
+      gitDesktopTabDragWindowFrame(
+        size: size, pointer: NSPoint(x: 20, y: 799), grabX: 450, visibleFrame: visible
+      ),
+      NSRect(x: -430, y: 400, width: 600, height: 400)
+    )
+  }
+
+  func testTabStripHandsDragToLiveWindowOnceItLeavesTheStrip() throws {
+    var tearOffs = [(NSPoint, CGFloat)]()
+    var drops = 0
+    let strip = GitDesktopWorkspaceTabStripView(tabs: ["First", "Second"].map { title in
+      GitDesktopWorkspaceTabDefinition(
+        title: title, isSelected: title == "First", closeAction: {}, moveAction: { _ in },
+        detachAction: { _ in drops += 1 },
+        tearOffAction: { tearOffs.append(($0, $1)); return true }, action: {}
+      )
+    })
+    let host = NSWindow(
+      contentRect: NSRect(x: 200, y: 200, width: 400, height: 29),
+      styleMask: [.titled], backing: .buffered, defer: false
+    )
+    host.isReleasedWhenClosed = false
+    host.contentView = strip
+    host.makeKeyAndOrderFront(nil)
+    defer { host.close() }
+    strip.layoutSubtreeIfNeeded()
+    func mouse(_ type: NSEvent.EventType, _ point: NSPoint) throws -> NSEvent {
+      try XCTUnwrap(NSEvent.mouseEvent(
+        with: type, location: point, modifierFlags: [], timestamp: 0,
+        windowNumber: host.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+      ))
+    }
+    // The title bar above the strip must not tear the tab off.
+    let titleBar = NSPoint(x: 300, y: 45)
+    NSApp.postEvent(try mouse(.leftMouseUp, titleBar), atStart: true)
+    NSApp.postEvent(try mouse(.leftMouseDragged, titleBar), atStart: true)
+    strip.tabButtons[1].mouseDown(with: try mouse(.leftMouseDown, NSPoint(x: 280, y: 14)))
+    XCTAssertTrue(tearOffs.isEmpty)
+    XCTAssertEqual(drops, 0)
+
+    let outside = NSPoint(x: 300, y: -60)
+    NSApp.postEvent(try mouse(.leftMouseDragged, outside), atStart: true)
+    strip.tabButtons[1].mouseDown(with: try mouse(.leftMouseDown, NSPoint(x: 280, y: 14)))
+    XCTAssertEqual(tearOffs.count, 1)
+    XCTAssertEqual(tearOffs.first?.0, host.convertPoint(toScreen: outside))
+    XCTAssertEqual(tearOffs.first?.1 ?? 0, 280, accuracy: 0.5)
+    XCTAssertEqual(drops, 0)
+  }
+
+  func testTornOffWorkspaceFollowsPointerAndEscapeRestoresTheGroup() throws {
+    let suite = "git-desktop-tear-off-\(UUID().uuidString)"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = GitDesktopWorkspaceRestoreStore(defaults: defaults)
+    let coordinator = WindowCoordinator(
+      workspaceRestoreStore: store,
+      repositoryLibraryPendingStore: GitDesktopRepositoryLibraryPendingStore(defaults: defaults),
+      windowSizeStore: GitDesktopWindowSizeStore(defaults: defaults)
+    )
+    let controllers = try (0..<3).map { _ in
+      try WorkspaceFlutterWindowController(repositoryPath: nil, initialAction: nil, coordinator: coordinator)
+    }
+    defer { controllers.forEach { $0.close() } }
+    for (index, controller) in controllers.enumerated() {
+      coordinator.registerRepository("/tmp/tear-\(index)", for: controller)
+    }
+    let windows = try controllers.map { try XCTUnwrap($0.window as? MainFlutterWindow) }
+    coordinator.mergeAllWorkspaceWindows()
+    let paths = store.snapshot.mergedWorkspacePaths
+    XCTAssertEqual(paths.count, 3)
+    let selected = try XCTUnwrap(windows.first { $0.isVisible })
+    let background = try XCTUnwrap(windows.first { !$0.isVisible })
+    let visible = try XCTUnwrap(selected.screen ?? NSScreen.main).visibleFrame
+    let groupFrame = selected.frame
+    let start = NSPoint(x: visible.midX, y: visible.midY + 40)
+    let end = NSPoint(x: visible.midX - 70, y: visible.midY - 30)
+
+    // Window number 0 makes the event location a screen point.
+    func post(_ type: NSEvent.EventType, _ point: NSPoint) throws {
+      NSApp.postEvent(try XCTUnwrap(NSEvent.mouseEvent(
+        with: type, location: point, modifierFlags: [], timestamp: 0, windowNumber: 0,
+        context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+      )), atStart: false)
+    }
+    func postEscape() throws {
+      NSApp.postEvent(try XCTUnwrap(NSEvent.keyEvent(
+        with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: 0,
+        context: nil, characters: "\u{1b}", charactersIgnoringModifiers: "\u{1b}",
+        isARepeat: false, keyCode: 53
+      )), atStart: false)
+    }
+
+    for window in [background, selected] {
+      var origins = [NSPoint]()
+      let observer = NotificationCenter.default.addObserver(
+        forName: NSWindow.didMoveNotification, object: window, queue: nil
+      ) { _ in
+        origins.append(window.frame.origin)
+        XCTAssertEqual(store.snapshot.mergedWorkspacePaths, paths, "Persist only on release")
+      }
+      try post(.leftMouseDragged, end)
+      try postEscape()
+      XCTAssertTrue(coordinator.tearOffMergedWorkspace(window, at: start, grabX: 200))
+      NotificationCenter.default.removeObserver(observer)
+      XCTAssertTrue(origins.contains(NSPoint(x: end.x - 200, y: end.y + 12 - groupFrame.height)))
+      XCTAssertEqual(store.snapshot.mergedWorkspacePaths, paths)
+      XCTAssertEqual(windows.filter(\.isVisible), [selected])
+      XCTAssertEqual(selected.frame, groupFrame)
+      XCTAssertTrue(windows.allSatisfy { $0.workspaceTabStripView != nil })
+    }
+
+    try post(.leftMouseDragged, start)
+    try post(.leftMouseUp, end)
+    XCTAssertTrue(coordinator.tearOffMergedWorkspace(background, at: start, grabX: 200))
+    XCTAssertEqual(background.frame.origin, NSPoint(x: end.x - 200, y: end.y + 12 - groupFrame.height))
+    XCTAssertEqual(background.frame.size, groupFrame.size)
+    XCTAssertNil(background.workspaceTabStripView)
+    XCTAssertTrue(selected.isVisible)
+    XCTAssertEqual(selected.frame, groupFrame)
+    XCTAssertEqual(store.snapshot.mergedWorkspacePaths.count, 2)
+    XCTAssertFalse(coordinator.tearOffMergedWorkspace(background, at: start, grabX: 200))
   }
 
   func testWorkspaceTabOverviewSelectsOneLiveGroupMember() throws {
@@ -1242,6 +1551,39 @@ class RunnerTests: XCTestCase {
         newWindowIdentifier: newIdentifier
       )
     )
+  }
+
+  func testFinishingRestoreKeepsTheManuallyMergedTabAndItsOrder() throws {
+    let suite = "git-desktop-restore-merge-\(UUID().uuidString)"
+    let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+    defer { defaults.removePersistentDomain(forName: suite) }
+    let store = GitDesktopWorkspaceRestoreStore(defaults: defaults)
+    let coordinator = WindowCoordinator(
+      workspaceRestoreStore: store,
+      repositoryLibraryPendingStore: GitDesktopRepositoryLibraryPendingStore(defaults: defaults),
+      windowSizeStore: GitDesktopWindowSizeStore(defaults: defaults)
+    )
+    let paths = ["A", "B", "C"].map { "/tmp/\(suite)/\($0)" }
+    coordinator.beginWorkspaceRestoration(paths: paths, mergedPaths: Array(paths.prefix(2)))
+    let controllers = try paths.indices.map { i in
+      try WorkspaceFlutterWindowController(
+        repositoryPath: nil, initialAction: nil, restoresPreviouslyOpenWorkspace: true,
+        restoresMergedWorkspace: i < 2, coordinator: coordinator
+      )
+    }
+    defer { controllers.forEach { $0.close() } }
+    for i in [0, 2] {
+      coordinator.registerRepository(paths[i], for: controllers[i])
+      controllers[i].window?.orderFront(nil)
+    }
+    let a = try XCTUnwrap(controllers[0].window as? MainFlutterWindow)
+    let c = try XCTUnwrap(controllers[2].window as? MainFlutterWindow)
+    let leftSlot = NSPoint(x: a.frame.minX + 8, y: a.frame.maxY - 5)
+    XCTAssertTrue(coordinator.mergeDroppedWorkspace(c, onto: a, at: leftSlot))
+    coordinator.registerRepository(paths[1], for: controllers[1])
+    XCTAssertEqual(store.snapshot.mergedWorkspacePaths, [paths[2], paths[0], paths[1]])
+    XCTAssertTrue(c.isVisible)
+    XCTAssertFalse(a.isVisible)
   }
 
   func testRestorationGateWaitsForEveryWorkspaceBeforeMerging() {

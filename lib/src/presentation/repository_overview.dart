@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/gestures.dart' show kPrimaryButton;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -719,10 +720,10 @@ class _RepositoryToolbar extends StatelessWidget {
     final ColorScheme colors = theme.colorScheme;
 
     return Material(
-      color: colors.surfaceContainerLow,
+      color: GitDesktopColors.of(context).bgToolbar,
       child: Container(
         key: const ValueKey<String>('repository-toolbar'),
-        height: _scaledDenseHeight(context, 54),
+        height: _scaledDenseHeight(context, GitDesktopSize.toolbarButton),
         decoration: BoxDecoration(
           border: Border(bottom: BorderSide(color: colors.outlineVariant)),
         ),
@@ -732,14 +733,14 @@ class _RepositoryToolbar extends StatelessWidget {
 
             return Row(
               children: [
-                const SizedBox(width: 12),
+                const SizedBox(width: GitDesktopSpace.s12),
                 Icon(
                   GitDesktopIcons.repository,
-                  size: 20,
-                  color: colors.primary,
+                  size: GitDesktopSize.iconLg,
+                  color: colors.onSurfaceVariant,
                   semanticLabel: 'Git 仓库',
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: GitDesktopSpace.s8),
                 Flexible(
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(maxWidth: 260),
@@ -768,9 +769,9 @@ class _RepositoryToolbar extends StatelessWidget {
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
+                const SizedBox(width: GitDesktopSpace.s8),
                 _BranchChip(repository: repository),
-                const SizedBox(width: 8),
+                const SizedBox(width: GitDesktopSpace.s8),
                 VerticalDivider(
                   width: 17,
                   indent: 10,
@@ -943,7 +944,10 @@ class _BranchChip extends StatelessWidget {
   /// English: Builds the current component UI.
   @override
   Widget build(BuildContext context) {
-    final ColorScheme colors = Theme.of(context).colorScheme;
+    final tokens = GitDesktopColors.of(context);
+    final foreground = repository.isDetachedHead
+        ? tokens.warning
+        : tokens.accentText;
     final String branchLabel = repository.isDetachedHead
         ? 'HEAD ${repository.headOid ?? repository.currentBranch}'
         : repository.currentBranch;
@@ -962,9 +966,14 @@ class _BranchChip extends StatelessWidget {
             : '$branchLabel，$trackingLabel',
         child: Container(
           constraints: const BoxConstraints(maxWidth: 190),
-          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+          padding: const EdgeInsets.symmetric(
+            horizontal: GitDesktopSpace.s8,
+            vertical: GitDesktopSpace.s4,
+          ),
           decoration: BoxDecoration(
-            color: colors.secondaryContainer,
+            color: repository.isDetachedHead
+                ? tokens.warningSoft
+                : tokens.accentSoft,
             borderRadius: BorderRadius.circular(GitDesktopRadius.sm),
           ),
           child: Row(
@@ -974,8 +983,8 @@ class _BranchChip extends StatelessWidget {
                 repository.isDetachedHead
                     ? GitDesktopIcons.detachedHead
                     : GitDesktopIcons.branch,
-                size: 14,
-                color: colors.onSecondaryContainer,
+                size: GitDesktopSize.iconSm,
+                color: foreground,
               ),
               const SizedBox(width: 5),
               Flexible(
@@ -984,7 +993,7 @@ class _BranchChip extends StatelessWidget {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                    color: colors.onSecondaryContainer,
+                    color: foreground,
                     fontWeight: FontWeight.w600,
                   ),
                 ),
@@ -994,7 +1003,7 @@ class _BranchChip extends StatelessWidget {
                 Text(
                   trackingLabel,
                   style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: colors.onSecondaryContainer,
+                    color: foreground,
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
@@ -1030,19 +1039,22 @@ class _ToolbarAction extends StatelessWidget {
   /// English: Builds the current component UI.
   @override
   Widget build(BuildContext context) {
+    final tokens = GitDesktopColors.of(context);
     final bool enabled =
         onAction != null && !repository.disabledActions.contains(action);
     final Widget iconWidget = isBusy
         ? const SizedBox.square(
-            dimension: 16,
+            dimension: GitDesktopSize.iconMd,
             child: CircularProgressIndicator(strokeWidth: 2),
           )
         : Badge(
+            backgroundColor: tokens.accentSoft,
+            textColor: tokens.accentText,
             isLabelVisible: badge > 0,
             // Keep the count beside the glyph instead of covering it.
             offset: const Offset(GitDesktopSpace.s12, -GitDesktopSpace.s4),
             label: Text('$badge'),
-            child: Icon(icon, size: 18),
+            child: Icon(icon, size: GitDesktopSize.iconLg),
           );
 
     return Expanded(
@@ -1057,21 +1069,22 @@ class _ToolbarAction extends StatelessWidget {
             child: TextButton(
               onPressed: enabled ? () => onAction!(action) : null,
               style: TextButton.styleFrom(
+                textStyle: Theme.of(context).textTheme.labelMedium,
+                foregroundColor: tokens.textMuted,
+                disabledForegroundColor: tokens.textSubtle,
                 minimumSize: Size.zero,
-                padding: const EdgeInsets.symmetric(vertical: 4, horizontal: 2),
+                padding: const EdgeInsets.symmetric(
+                  vertical: GitDesktopSpace.s4,
+                  horizontal: GitDesktopSpace.s2,
+                ),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   iconWidget,
-                  const SizedBox(height: 2),
-                  Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.labelSmall,
-                  ),
+                  const SizedBox(height: GitDesktopSpace.s2),
+                  Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
                 ],
               ),
             ),
@@ -1185,6 +1198,44 @@ class _CompactHistorySearchBar extends StatelessWidget {
   }
 }
 
+class _SelectionPane extends StatelessWidget {
+  const _SelectionPane({required this.child, this.color});
+
+  final Widget child;
+  final Color? color;
+
+  /// 中文：为窗格提供焦点感知的选中底色，子控件保留自己的键盘焦点。
+  /// English: Supplies the pane selection color while preserving descendant keyboard focus.
+  @override
+  Widget build(BuildContext context) {
+    final tokens = GitDesktopColors.of(context);
+    return Focus(
+      skipTraversal: true,
+      child: Builder(
+        builder: (context) {
+          final focus = Focus.of(context);
+          return Listener(
+            behavior: HitTestBehavior.translucent,
+            onPointerDown: (_) {
+              if (focus.hasFocus) return;
+              // A child such as a resize handle may already have requested focus.
+              scheduleMicrotask(() {
+                if (context.mounted && !focus.hasFocus) focus.requestFocus();
+              });
+            },
+            child: ListTileTheme.merge(
+              selectedTileColor: focus.hasFocus
+                  ? tokens.bgSelected
+                  : tokens.bgSelectedMuted,
+              child: Material(color: color ?? tokens.bgPanel, child: child),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
 class _RefsNavigation extends StatelessWidget {
   const _RefsNavigation({
     required this.repository,
@@ -1223,8 +1274,8 @@ class _RefsNavigation extends StatelessWidget {
       tokens,
     );
 
-    return Material(
-      color: Theme.of(context).colorScheme.surfaceContainerLowest,
+    return _SelectionPane(
+      color: tokens.bgSidebar,
       child: CustomScrollView(
         slivers: [
           const SliverToBoxAdapter(
@@ -1920,9 +1971,11 @@ class _RemoteDirectoryTileState extends State<_RemoteDirectoryTile> {
               onSecondaryTapDown: (details) =>
                   unawaited(_showContextMenu(context, details.globalPosition)),
               child: Container(
-                height: _scaledDenseHeight(context, 31),
+                height: _scaledDenseHeight(context, GitDesktopSize.rowList),
                 padding: const EdgeInsets.only(left: 14, right: 8),
-                color: isSelected ? colors.secondaryContainer : null,
+                color: isSelected
+                    ? ListTileTheme.of(context).selectedTileColor
+                    : null,
                 child: Row(
                   children: [
                     Icon(
@@ -1990,7 +2043,7 @@ class _RefDirectoryTileState extends State<_RefDirectoryTile> {
             child: InkWell(
               onTap: _toggleExpanded,
               child: Container(
-                height: _scaledDenseHeight(context, 31),
+                height: _scaledDenseHeight(context, GitDesktopSize.rowList),
                 padding: EdgeInsets.only(left: leftInset, right: 8),
                 child: Row(
                   children: [
@@ -2212,9 +2265,11 @@ class _RefTile extends StatelessWidget {
                     _showContextMenu(context, details.globalPosition),
                   ),
                   child: Container(
-                    height: _scaledDenseHeight(context, 31),
+                    height: _scaledDenseHeight(context, GitDesktopSize.rowList),
                     padding: EdgeInsets.only(left: 14 + indent * 18, right: 8),
-                    color: isSelected ? colors.secondaryContainer : null,
+                    color: isSelected
+                        ? ListTileTheme.of(context).selectedTileColor
+                        : null,
                     child: Row(
                       children: [
                         if (showIcon || ref.id == 'HEAD' || ref.isCurrent)
@@ -2310,7 +2365,7 @@ Offset _globalCenter(BuildContext context) {
 
 // Sourcetree's history uses compact 24px rows: this keeps the commit graph
 // readable while giving each history entry a little more breathing room.
-const double _historyRowHeight = 24;
+const double _historyRowHeight = GitDesktopSize.rowHistory;
 
 /// 中文：按系统文字缩放提升紧凑控件的最小高度，避免大字号被裁切。
 ///
@@ -2329,9 +2384,6 @@ const double _historyDateMinimumWidth = 0;
 
 const double _historyColumnHandleWidth = 5;
 
-// Sourcetree keeps the graph column bounded even when a repository has many
-// simultaneously active branches. Preserve the complete Git topology in the
-// view model, but expose at most eight physical rails in each history row.
 /// 中文：返回提交图最左侧车道中心，使工作区节点与游离 HEAD 基点严格对齐。
 ///
 /// English: Returns the leftmost graph-lane center shared by the workspace
@@ -2341,6 +2393,27 @@ double _historyGraphLaneStart(bool compact) => compact ? 6 : 8;
 /// 中文：返回与参照图一致的紧凑提交车道间距。
 /// English: Returns the compact commit-lane spacing used by the reference UI.
 double _historyGraphLaneSpacing(bool compact) => compact ? 9 : 11;
+
+// Room right of the last lane center for its node and the folded marker.
+const double _historyGraphTrailingWidth = 7;
+
+/// 中文：返回完整显示指定数量车道所需的图栏宽度。
+/// English: Returns the column width that shows the given lanes in full.
+double _historyGraphWidthFor(int laneCount, bool compact) =>
+    _historyGraphLaneStart(compact) +
+    _historyGraphLaneSpacing(compact) * (laneCount - 1) +
+    _historyGraphTrailingWidth;
+
+/// 中文：返回图栏宽度可容纳的车道数，至少保留一条车道和一个折叠栏。
+/// English: Returns how many lanes fit the column, keeping at least one lane
+/// plus the folded column.
+int _historyGraphLaneCapacity(double width, bool compact) => math.max(
+  2,
+  ((width - _historyGraphLaneStart(compact) - _historyGraphTrailingWidth) /
+              _historyGraphLaneSpacing(compact))
+          .floor() +
+      1,
+);
 
 final class _HistoryColumnWidths {
   const _HistoryColumnWidths({
@@ -2366,6 +2439,19 @@ final class _HistoryColumnWidths {
   final double authorMinimum;
   final double date;
   final double dateMinimum;
+
+  /// 中文：返回扣除固定列、分隔线和行内边距后的描述列宽度。
+  /// English: Returns the description width remaining after columns, dividers and row padding.
+  double get description => math.max(
+    0,
+    availableWidth -
+        graph -
+        commit -
+        author -
+        date -
+        4 * _historyColumnHandleWidth -
+        16,
+  );
 }
 
 /// Reuses the workspace's Sourcetree-style commit history table in focused
@@ -2450,7 +2536,9 @@ class _HistoryPaneState extends State<_HistoryPane> {
   List<CommitViewData>? _historyGraphCommits;
   String? _historyGraphHeadId;
   bool? _historyGraphDetachedHead;
-  int _workspaceHeadIndex = -1;
+  bool? _historyGraphShowsWorkspace;
+  bool _connectsWorkspace = false;
+  int _graphLaneCount = 1;
   Map<String, CommitGraphViewData> _fallbackGraphCache =
       const <String, CommitGraphViewData>{};
 
@@ -2505,7 +2593,6 @@ class _HistoryPaneState extends State<_HistoryPane> {
   /// English: Builds history using cached graph data during window and column resizing.
   @override
   Widget build(BuildContext context) {
-    final colors = Theme.of(context).colorScheme;
     final historyRowHeight = _scaledDenseHeight(context, _historyRowHeight);
     final showUncommittedChanges =
         widget.includeUncommittedChanges &&
@@ -2515,9 +2602,9 @@ class _HistoryPaneState extends State<_HistoryPane> {
       commits,
       headId: widget.repository.headOid,
       isDetachedHead: widget.repository.isDetachedHead,
+      showWorkspaceNode: showUncommittedChanges,
     );
     final fallbackGraphs = _fallbackGraphCache;
-    final workspaceHeadIndex = _workspaceHeadIndex;
     final uncommittedChangesSelected =
         widget.repository.isUncommittedChangesSelected;
     final historyRowCount = commits.length + (showUncommittedChanges ? 1 : 0);
@@ -2526,8 +2613,7 @@ class _HistoryPaneState extends State<_HistoryPane> {
         widget.repository.isHistoryLoading ||
         widget.repository.historyLoadError != null;
     final historyListItemCount = historyRowCount + (showLoadMoreRow ? 1 : 0);
-    return Material(
-      color: _historyBackground(colors),
+    return _SelectionPane(
       child: Column(
         children: [
           if (widget.showPaneHeader)
@@ -2543,6 +2629,11 @@ class _HistoryPaneState extends State<_HistoryPane> {
                   constraints.maxWidth,
                   compact: _compactGraph,
                 );
+                final laneCapacity = _historyGraphLaneCapacity(
+                  widths.graph,
+                  _compactGraph,
+                );
+                final foldGraph = _graphLaneCount > laneCapacity;
                 return Column(
                   children: [
                     if (widget.showSearch)
@@ -2606,8 +2697,7 @@ class _HistoryPaneState extends State<_HistoryPane> {
                                           isSelected:
                                               uncommittedChangesSelected,
                                           compactGraph: _compactGraph,
-                                          connectsToHead:
-                                              workspaceHeadIndex >= 0,
+                                          connectsToHead: _connectsWorkspace,
                                           widths: widths,
                                           onTap: widget
                                               .onUncommittedChangesSelected,
@@ -2618,29 +2708,18 @@ class _HistoryPaneState extends State<_HistoryPane> {
                                           (showUncommittedChanges ? 1 : 0);
                                       final CommitViewData commit =
                                           commits[commitIndex];
-                                      final graph =
+                                      final fullGraph =
                                           fallbackGraphs[commit.oid] ??
                                           commit.graph;
-                                      final graphWithWorkspace = graph.copyWith(
-                                        hasWorkspaceNode:
-                                            showUncommittedChanges &&
-                                            commitIndex <= workspaceHeadIndex,
-                                        hasPreviousNode:
-                                            showUncommittedChanges &&
-                                                workspaceHeadIndex >= 0 &&
-                                                commitIndex == 0
-                                            ? true
-                                            : null,
-                                        additionalPreviousLanes:
-                                            showUncommittedChanges &&
-                                                workspaceHeadIndex >= 0 &&
-                                                commitIndex == 0
-                                            ? const {0}
-                                            : const {},
-                                      );
+                                      final graph = foldGraph
+                                          ? foldCommitGraphRow(
+                                              fullGraph,
+                                              visibleLanes: laneCapacity,
+                                            )
+                                          : fullGraph;
                                       return _CommitRow(
                                         commit: commit.copyWith(
-                                          graph: graphWithWorkspace,
+                                          graph: graph,
                                           isSelected:
                                               widget.selectedCommitIds
                                                   ?.contains(commit.oid) ??
@@ -2715,11 +2794,6 @@ class _HistoryPaneState extends State<_HistoryPane> {
     final commitMinimum = _historyCommitMinimumWidth;
     final authorMinimum = _historyAuthorMinimumWidth;
     final dateMinimum = _historyDateMinimumWidth;
-    final graphPreferred =
-        ((memory == null ? _graphColumnWidth : memory['historyGraph']) ??
-                (compact ? 70 : 96))
-            .clamp(graphMinimum, availableWidth)
-            .toDouble();
     final commitPreferred =
         ((memory == null ? _commitColumnWidth : memory['historyCommit']) ??
                 (compact ? 82 : 108))
@@ -2734,6 +2808,25 @@ class _HistoryPaneState extends State<_HistoryPane> {
         ((memory == null ? _dateColumnWidth : memory['historyDate']) ??
                 (compact ? 75 : 86))
             .clamp(dateMinimum, availableWidth)
+            .toDouble();
+    // Without a saved width the graph grows to show every lane, but leaves the
+    // description at least as much of the space that the other columns spare.
+    final spareWidth =
+        availableWidth -
+        commitPreferred -
+        authorPreferred -
+        datePreferred -
+        (_historyColumnHandleWidth * 4) -
+        16;
+    final graphDefault = compact ? 70.0 : 96.0;
+    final graphAutomatic = math.max(
+      graphDefault,
+      math.min(_historyGraphWidthFor(_graphLaneCount, compact), spareWidth / 2),
+    );
+    final graphPreferred =
+        ((memory == null ? _graphColumnWidth : memory['historyGraph']) ??
+                graphAutomatic)
+            .clamp(graphMinimum, availableWidth)
             .toDouble();
     final preferredFixedWidth =
         graphPreferred + commitPreferred + authorPreferred + datePreferred;
@@ -2897,62 +2990,73 @@ class _HistoryPaneState extends State<_HistoryPane> {
   List<CommitViewData> _visibleCommits(RepositoryViewData repository) =>
       repository.commits;
 
-  /// 中文：为旧的手工视图数据补建 Graph；映射层提供的完整 Graph 始终优先。
+  /// Recomputes graph rows only when history, HEAD or the workspace row changes.
   ///
-  /// English: Builds a fallback graph for hand-authored view data while
-  /// preferring the complete graph supplied by the application mapper.
-  Map<String, CommitGraphViewData> _fallbackGraphsFor(
-    List<CommitViewData> commits, {
-    required String? headId,
-    required bool isDetachedHead,
-  }) {
-    final graphs = buildCommitGraph(
-      [
-        for (final commit in commits)
-          CommitGraphNode(oid: commit.oid, parents: commit.parents),
-      ],
-      headId: headId,
-      isDetachedHead: isDetachedHead,
-    );
-    return <String, CommitGraphViewData>{
-      for (var index = 0; index < commits.length; index++)
-        commits[index].oid: graphs[index],
-    };
-  }
-
-  /// Recomputes the fallback graph and HEAD row only when history inputs change.
-  /// 中文：仅在历史数据或 HEAD 变化时重新计算后备图和 HEAD 所在行。
+  /// The mapper's graph covers the full history, so it is kept even while a
+  /// search hides rows. The workspace lane is only drawn when the workspace
+  /// row is shown and HEAD is visible; otherwise it is removed from the mapped
+  /// rows. Only hand-authored data without a graph is laid out here.
+  /// 中文：仅在历史、HEAD 或工作区行变化时更新提交图。映射层的提交图基于完整历史，
+  /// 搜索隐藏行时仍沿用；只有显示工作区行且 HEAD 可见时才保留工作区车道，否则从映射
+  /// 结果中移除该车道。只有没有提交图的手工数据才在此重新排布。
   void _updateHistoryGraphCache(
     List<CommitViewData> commits, {
     required String? headId,
     required bool isDetachedHead,
+    required bool showWorkspaceNode,
   }) {
     if (identical(_historyGraphCommits, commits) &&
         _historyGraphHeadId == headId &&
-        _historyGraphDetachedHead == isDetachedHead) {
+        _historyGraphDetachedHead == isDetachedHead &&
+        _historyGraphShowsWorkspace == showWorkspaceNode) {
       return;
     }
     _historyGraphCommits = commits;
     _historyGraphHeadId = headId;
     _historyGraphDetachedHead = isDetachedHead;
-    _workspaceHeadIndex = commits.indexWhere(
-      (commit) => commit.oid == headId || commit.isHead,
+    _historyGraphShowsWorkspace = showWorkspaceNode;
+    final loadedHeadId = commits
+        .where((commit) => commit.oid == headId || commit.isHead)
+        .firstOrNull
+        ?.oid;
+    final mappedWorkspace = commits.any(
+      (commit) => commit.graph.hasWorkspaceNode,
     );
-    final needsFallback = commits.every(
-      (commit) =>
-          commit.graph.lane == 0 &&
-          commit.graph.colorIndex == 0 &&
-          commit.graph.activeLanes.length == 1 &&
-          commit.graph.activeLanes.first == 0 &&
-          commit.graph.parentLanes.length <= 1,
-    );
-    _fallbackGraphCache = needsFallback
-        ? _fallbackGraphsFor(
-            commits,
-            headId: headId,
+    final connectsWorkspace = showWorkspaceNode && loadedHeadId != null;
+    final needsLayout =
+        commits.every(
+          (commit) =>
+              commit.graph.lane == 0 &&
+              commit.graph.rails.isEmpty &&
+              commit.graph.incoming.isEmpty &&
+              commit.graph.parents.isEmpty,
+        ) ||
+        (!mappedWorkspace && connectsWorkspace);
+    final stripsWorkspace = mappedWorkspace && !connectsWorkspace;
+    final graphs = needsLayout
+        ? buildCommitGraph(
+            [
+              for (final commit in commits)
+                CommitGraphNode(oid: commit.oid, parents: commit.parents),
+            ],
+            headId: loadedHeadId,
             isDetachedHead: isDetachedHead,
+            hasWorkspaceNode: connectsWorkspace,
           )
+        : [
+            for (final commit in commits)
+              stripsWorkspace
+                  ? removeCommitGraphWorkspaceLane(commit.graph)
+                  : commit.graph,
+          ];
+    _fallbackGraphCache = needsLayout || stripsWorkspace
+        ? {
+            for (var index = 0; index < commits.length; index++)
+              commits[index].oid: graphs[index],
+          }
         : const <String, CommitGraphViewData>{};
+    _connectsWorkspace = graphs.any((graph) => graph.hasWorkspaceNode);
+    _graphLaneCount = commitGraphLaneCount(graphs);
   }
 }
 
@@ -3027,7 +3131,7 @@ class _UncommittedChangesRow extends StatelessWidget {
     return Semantics(
       button: true,
       selected: isSelected,
-      label: 'Uncommitted changes，工作区未提交的更改，今天',
+      label: '工作区未提交的更改，今天',
       child: Tooltip(
         message: '查看工作区未提交的更改',
         waitDuration: const Duration(milliseconds: 750),
@@ -3036,7 +3140,9 @@ class _UncommittedChangesRow extends StatelessWidget {
           child: Container(
             key: const ValueKey<String>('uncommitted-changes-row'),
             padding: const EdgeInsets.symmetric(horizontal: 8),
-            color: isSelected ? colors.primary : null,
+            color: isSelected
+                ? ListTileTheme.of(context).selectedTileColor
+                : null,
             child: Row(
               children: [
                 SizedBox(
@@ -3054,12 +3160,12 @@ class _UncommittedChangesRow extends StatelessWidget {
                 const SizedBox(width: _historyColumnHandleWidth),
                 Expanded(
                   child: Text(
-                    'Uncommitted changes',
+                    '未提交的更改',
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: isSelected ? colors.onPrimary : null,
+                    style: theme.textTheme.titleLarge?.copyWith(
+                      fontWeight: FontWeight.bold,
+                      color: colors.onSurface,
                     ),
                   ),
                 ),
@@ -3068,9 +3174,7 @@ class _UncommittedChangesRow extends StatelessWidget {
                   child: Text(
                     '*',
                     style: theme.textTheme.bodySmall?.copyWith(
-                      color: isSelected
-                          ? colors.onPrimary.withValues(alpha: .78)
-                          : colors.onSurfaceVariant,
+                      color: colors.onSurfaceVariant,
                     ),
                   ),
                 ),
@@ -3083,9 +3187,7 @@ class _UncommittedChangesRow extends StatelessWidget {
                     '今天',
                     textAlign: TextAlign.end,
                     style: theme.textTheme.labelSmall?.copyWith(
-                      color: isSelected
-                          ? colors.onPrimary.withValues(alpha: .78)
-                          : colors.onSurfaceVariant,
+                      color: colors.onSurfaceVariant,
                     ),
                   ),
                 ),
@@ -3258,19 +3360,9 @@ final class _HistoryResizeOverlay extends StatelessWidget {
   /// English: Builds the four column-resize boundaries over the history body.
   @override
   Widget build(BuildContext context) {
-    final descriptionWidth = math.max(
-      0,
-      widths.availableWidth -
-          widths.graph -
-          widths.commit -
-          widths.author -
-          widths.date -
-          (_historyColumnHandleWidth * 4) -
-          16,
-    );
     final graphDivider = 8 + widths.graph;
     final descriptionDivider =
-        graphDivider + _historyColumnHandleWidth + descriptionWidth;
+        graphDivider + _historyColumnHandleWidth + widths.description;
     final commitDivider =
         descriptionDivider + _historyColumnHandleWidth + widths.commit;
     final authorDivider =
@@ -3378,6 +3470,9 @@ class _CommitRow extends StatelessWidget {
         )
         .take(3)
         .toList(growable: false);
+    final mergeIconWidth = commit.isMerge
+        ? math.min(18.0, widths.description)
+        : 0.0;
 
     return CallbackShortcuts(
       bindings: <ShortcutActivator, VoidCallback>{
@@ -3399,7 +3494,12 @@ class _CommitRow extends StatelessWidget {
         label:
             '${commit.subject}，${commit.author}，${commit.relativeDate}，提交 ${commit.shortOid}',
         child: Tooltip(
-          message: '${commit.subject}\n${commit.oid}',
+          message: [
+            commit.subject,
+            commit.oid,
+            if (commit.graph.foldedPathCount > 0)
+              '··· 另有 ${commit.graph.foldedPathCount} 条分支线未显示，拖宽图表列可查看',
+          ].join('\n'),
           waitDuration: const Duration(milliseconds: 750),
           child: InkWell(
             onTap: onTap,
@@ -3411,7 +3511,9 @@ class _CommitRow extends StatelessWidget {
                   ),
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 8),
-              color: commit.isSelected ? colors.secondaryContainer : null,
+              color: commit.isSelected
+                  ? ListTileTheme.of(context).selectedTileColor
+                  : null,
               child: Row(
                 children: [
                   SizedBox(
@@ -3425,8 +3527,8 @@ class _CommitRow extends StatelessWidget {
                           colors: GitDesktopColors.of(context).lanes,
                           workspaceRailColor: colors.onSurfaceVariant,
                           backgroundColor: commit.isSelected
-                              ? colors.secondaryContainer
-                              : _graphBackground(colors),
+                              ? ListTileTheme.of(context).selectedTileColor!
+                              : GitDesktopColors.of(context).bgPanel,
                           selected: commit.isSelected,
                           compact: compactGraph,
                         ),
@@ -3437,36 +3539,44 @@ class _CommitRow extends StatelessWidget {
                   Expanded(
                     child: Row(
                       children: [
-                        for (final CommitReferenceViewData ref
-                            in visibleRefs) ...[
-                          Flexible(
-                            fit: FlexFit.loose,
-                            child: Padding(
-                              padding: const EdgeInsets.only(right: 5),
-                              child: _RefLabel(
-                                label: ref.label,
-                                kind: _commitRefKind(ref),
-                                graphColor: _laneColor(
-                                  GitDesktopColors.of(context),
-                                  commit.graph.colorIndex,
-                                ),
+                        if (visibleRefs.isNotEmpty)
+                          ConstrainedBox(
+                            constraints: BoxConstraints(
+                              maxWidth:
+                                  (widths.description - mergeIconWidth) * 2 / 3,
+                            ),
+                            child: SingleChildScrollView(
+                              key: ValueKey(commit.oid),
+                              scrollDirection: Axis.horizontal,
+                              primary: false,
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  for (final ref in visibleRefs) ...[
+                                    _RefLabel(
+                                      label: ref.label,
+                                      kind: _commitRefKind(ref),
+                                      graphColor: _laneColor(
+                                        GitDesktopColors.of(context),
+                                        commit.graph.colorIndex,
+                                      ),
+                                    ),
+                                    const SizedBox(width: GitDesktopSpace.s4),
+                                    if (ahead > 0 &&
+                                        _commitRefKind(ref) ==
+                                            _CommitRefKind
+                                                .primaryLocalBranch) ...[
+                                      _AheadLabel(count: ahead),
+                                      const SizedBox(width: GitDesktopSpace.s4),
+                                    ],
+                                  ],
+                                ],
                               ),
                             ),
                           ),
-                          if (ahead > 0 &&
-                              _commitRefKind(ref) ==
-                                  _CommitRefKind.primaryLocalBranch)
-                            Flexible(
-                              fit: FlexFit.loose,
-                              child: Padding(
-                                padding: const EdgeInsets.only(right: 5),
-                                child: _AheadLabel(count: ahead),
-                              ),
-                            ),
-                        ],
                         if (commit.isMerge)
-                          Flexible(
-                            fit: FlexFit.loose,
+                          SizedBox(
+                            width: mergeIconWidth,
                             child: Padding(
                               padding: const EdgeInsets.only(right: 5),
                               child: Icon(
@@ -3476,7 +3586,7 @@ class _CommitRow extends StatelessWidget {
                               ),
                             ),
                           ),
-                        Flexible(
+                        Expanded(
                           child: Text(
                             commit.subject,
                             maxLines: 1,
@@ -3500,6 +3610,9 @@ class _CommitRow extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: colors.onSurfaceVariant,
+                        fontFamily: 'monospace',
+                        fontSize: 11,
+                        height: 16 / 11,
                       ),
                     ),
                   ),
@@ -3620,7 +3733,8 @@ class _CommitRow extends StatelessWidget {
         ),
         PopupMenuItem<RepositoryCommitContextAction>(
           value: RepositoryCommitContextAction.createPatch,
-          enabled: mutationActionsEnabled,
+          // Git cannot express a merge commit as a patch.
+          enabled: mutationActionsEnabled && commit.parents.length < 2,
           height: 30,
           child: Text('创建补丁…'),
         ),
@@ -3681,6 +3795,11 @@ class _CommitGraphPainter extends CustomPainter {
     required this.compact,
   });
 
+  /// 中文：折叠端与行边界的间隙，避免相邻两行互不相关的路径首尾相接。
+  /// English: Gap between a folded end and the row edge, so unrelated paths on
+  /// adjacent rows never appear joined.
+  static const double _foldedEndInset = 4;
+
   final CommitGraphViewData graph;
   final List<Color> colors;
   final Color workspaceRailColor;
@@ -3688,211 +3807,162 @@ class _CommitGraphPainter extends CustomPainter {
   final bool selected;
   final bool compact;
 
-  double get laneSpacing => _historyGraphLaneSpacing(compact);
-  double get laneStart => _historyGraphLaneStart(compact);
-
-  /// 中文：按车道索引循环选择提交图颜色，支持负索引。
+  /// 中文：按颜色索引循环取车道色；中性索引使用工作区连线颜色。
   ///
-  /// English: Selects a commit-graph color cyclically by lane index, including
-  /// negative indices.
-  Color _color(int index) => colors[index.abs() % colors.length];
+  /// English: Cycles through lane colors, using the workspace rail color for the
+  /// neutral index.
+  Color _color(int index) => index == commitGraphNeutralColorIndex
+      ? workspaceRailColor
+      : colors[index % colors.length];
 
-  /// 中文：为未携带逻辑颜色的兼容图行提供车道颜色回退。
-  /// English: Falls back to a physical lane color for legacy graph rows.
-  Color _fallbackLaneColor(int lane) {
-    if (!graph.hasReservedHeadLane) return _color(lane);
-    return lane == 0 ? workspaceRailColor : _color(lane - 1);
-  }
+  /// 中文：将车道索引转换为图画布中的 X 坐标。
+  /// English: Converts a lane index to a graph-canvas X coordinate.
+  double _laneX(int lane) =>
+      _historyGraphLaneStart(compact) +
+      lane * _historyGraphLaneSpacing(compact);
 
-  Color _activeLaneColor(int index, int lane) =>
-      index < graph.activeLaneColorIndices.length
-      ? _color(graph.activeLaneColorIndices[index])
-      : _fallbackLaneColor(lane);
+  /// 中文：判断车道是否为代表多条路径的折叠栏。
+  /// English: Whether a lane is the folded column standing for several paths.
+  bool _isFolded(int lane) => lane == graph.foldedLane;
 
-  Color _incomingLaneColor(int lane) => _color(
-    graph.incomingLaneColorIndices[lane] ??
-        (graph.hasReservedHeadLane && lane > 0 ? lane - 1 : lane),
-  );
-
-  Color _parentLaneColor(int index, int lane) =>
-      index < graph.parentLaneColorIndices.length
-      ? _color(graph.parentLaneColorIndices[index])
-      : _fallbackLaneColor(lane);
-
-  /// 中文：将车道索引转换为图画布中的 X 坐标，让可调整列宽决定可见车道数量。
+  /// 中文：依次绘制经过的路径、当前提交的连线和节点，使连线在交叉处位于上层。
   ///
-  /// English: Converts a lane index to a graph-canvas X coordinate, leaving
-  /// the resizable column width to determine how many lanes remain visible.
-  double _laneX(int lane) => laneStart + math.max(0, lane) * laneSpacing;
-
-  /// 中文：在给定画布上绘制当前内容。
-  /// English: Paints the current content onto the canvas.
+  /// English: Paints crossing paths, then this commit's connections, then its
+  /// node, so connections stay on top where lines cross.
   @override
   void paint(Canvas canvas, Size size) {
-    final double centerY = size.height / 2;
+    final centerY = size.height / 2;
+    final bend = size.height / 3;
+    final nodeX = _laneX(graph.lane);
     canvas.drawRect(Offset.zero & size, Paint()..color = backgroundColor);
-    // CustomPaint does not clip by default. Without this boundary, logical
-    // lanes beyond the graph budget paint over the description column. The
-    // topology remains intact for later rows; only its excess visual rails
-    // are hidden until the active lane count contracts again.
-    final graphRightEdge = math.min(
-      size.width,
-      laneStart + (laneSpacing * (commitGraphMaximumVisibleLanes - 1)) + 7,
-    );
+    // CustomPaint does not clip by default. Keep very narrow columns from
+    // painting over the description.
     canvas.save();
-    canvas.clipRect(Rect.fromLTWH(0, 0, graphRightEdge, size.height));
-    if (graph.hasWorkspaceNode) {
-      final reservedRailBottom = graph.lane == 0 ? centerY : size.height;
-      _drawVerticalRail(
-        canvas,
-        x: _laneX(0),
-        top: 0,
-        bottom: reservedRailBottom,
-        color: workspaceRailColor,
-      );
+    canvas.clipRect(Offset.zero & size);
+
+    for (final rail in graph.rails) {
+      final fromX = _laneX(rail.fromLane);
+      final toX = _laneX(rail.toLane);
+      _drawLine(canvas, [
+        Offset(fromX, _isFolded(rail.fromLane) ? _foldedEndInset : 0),
+        if (fromX != toX) ...[
+          Offset(fromX, centerY - bend),
+          Offset(toX, centerY),
+        ],
+        Offset(toX, size.height),
+      ], _color(rail.colorIndex));
+    }
+    final node = Offset(nodeX, centerY);
+    // Clear every gap first so one connection never cuts another.
+    for (final edge in graph.incoming) {
+      _drawCrossingGap(canvas, node, Offset(_laneX(edge.lane), centerY - bend));
+    }
+    for (final edge in graph.parents) {
+      _drawCrossingGap(canvas, node, Offset(_laneX(edge.lane), centerY + bend));
+    }
+    for (final edge in graph.incoming) {
+      final x = _laneX(edge.lane);
+      final color = _color(edge.colorIndex);
+      if (x == nodeX) {
+        _drawLine(canvas, [Offset(x, 0), node], color);
+      } else {
+        final turn = Offset(x, centerY - bend);
+        _drawLine(canvas, [
+          Offset(x, _isFolded(edge.lane) ? _foldedEndInset : 0),
+          turn,
+          node,
+        ], color);
+      }
+    }
+    for (final edge in graph.parents) {
+      final x = _laneX(edge.lane);
+      final color = _color(edge.colorIndex);
+      if (x == nodeX) {
+        _drawLine(canvas, [node, Offset(x, size.height)], color);
+      } else {
+        final turn = Offset(x, centerY + bend);
+        _drawLine(canvas, [
+          node,
+          turn,
+          if (!_isFolded(edge.lane)) Offset(x, size.height),
+        ], color);
+      }
     }
 
-    for (var index = 0; index < graph.activeLanes.length; index++) {
-      final activeLane = graph.activeLanes[index];
-      final destination = index < graph.activeLaneDestinations.length
-          ? graph.activeLaneDestinations[index]
-          : activeLane;
-      _drawLaneConnection(
-        canvas,
-        fromLane: activeLane,
-        toLane: destination,
-        top: graph.previousLanes.contains(activeLane) ? 0 : centerY,
-        centerY: centerY,
-        bottom: size.height,
-        color: _activeLaneColor(index, activeLane),
-      );
+    final isFoldedNode = _isFolded(graph.lane);
+    if (graph.foldedPathCount > 0 && !isFoldedNode) {
+      for (var dot = -1; dot <= 1; dot++) {
+        canvas.drawCircle(
+          Offset(_laneX(graph.foldedLane!) + dot * 4, centerY),
+          1,
+          Paint()..color = workspaceRailColor,
+        );
+      }
     }
-
-    for (final incomingLane in graph.incomingLanes) {
-      _drawIncomingLaneConnection(
-        canvas,
-        fromLane: incomingLane,
-        toLane: graph.lane,
-        top: 0,
-        centerY: centerY,
-        color: _incomingLaneColor(incomingLane),
-      );
-    }
-
-    final int colorIndex = graph.colorIndex;
-    for (
-      var parentIndex = 1;
-      parentIndex < graph.parentLanes.length;
-      parentIndex++
-    ) {
-      final parentLane = graph.parentLanes[parentIndex];
-      _drawLaneConnection(
-        canvas,
-        fromLane: graph.lane,
-        toLane: parentLane,
-        top: centerY,
-        centerY: centerY,
-        bottom: size.height,
-        color: _parentLaneColor(parentIndex, parentLane),
-      );
-    }
-
-    final Paint dotPaint = Paint()
-      ..color = _color(colorIndex)
-      ..style = PaintingStyle.fill;
+    // Solid nodes use the design-system diameter so they stand out from the
+    // 2px rails as clearly as Sourcetree's dots do.
+    const nodeRadius = GitDesktopSize.nodeSize / 2;
     if (selected) {
       canvas.drawCircle(
-        Offset(_laneX(graph.lane), centerY),
-        5.5,
+        Offset(nodeX, centerY),
+        nodeRadius + 1.5,
         Paint()
           ..color = backgroundColor.withValues(alpha: .9)
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.2,
       );
     }
-    canvas.drawCircle(Offset(_laneX(graph.lane), centerY), 4, dotPaint);
+    canvas.drawCircle(
+      Offset(nodeX, centerY),
+      isFoldedNode ? 3 : nodeRadius,
+      Paint()
+        ..color = _color(graph.colorIndex)
+        ..style = isFoldedNode ? PaintingStyle.stroke : PaintingStyle.fill
+        ..strokeWidth = 2,
+    );
     canvas.restore();
   }
 
-  /// 中文：让从上方延续的分支在当前父节点行内汇入节点，而不是提前转向。
-  ///
-  /// English: Converges a branch arriving from above into its parent on the
-  /// current row instead of turning on the child row.
-  void _drawIncomingLaneConnection(
-    Canvas canvas, {
-    required int fromLane,
-    required int toLane,
-    required double top,
-    required double centerY,
-    required Color color,
-  }) {
-    final sourceX = _laneX(fromLane);
-    final targetX = _laneX(toLane);
-    final turnY = centerY - (centerY - top) * .32;
-    _drawVerticalRail(
-      canvas,
-      x: sourceX,
-      top: top,
-      bottom: turnY,
-      color: color,
-    );
-    canvas.drawLine(
-      Offset(sourceX, turnY),
-      Offset(targetX, centerY),
+  /// 中文：绘制 2 像素连线；竖线对齐像素，转折处使用圆角。
+  /// English: Draws a two-pixel connection with pixel-aligned vertical rails and
+  /// rounded corners where it turns.
+  void _drawLine(Canvas canvas, List<Offset> points, Color color) {
+    if (points.length == 2 && points.first.dx == points.last.dx) {
+      canvas.drawRect(
+        Rect.fromLTRB(
+          points.first.dx - 1,
+          points.first.dy,
+          points.first.dx + 1,
+          points.last.dy,
+        ),
+        Paint()..color = color,
+      );
+      return;
+    }
+    canvas.drawPath(
+      Path()..addPolygon(points, false),
       Paint()
         ..color = color
+        ..style = PaintingStyle.stroke
         ..strokeWidth = 2
-        ..strokeCap = StrokeCap.square,
+        ..strokeJoin = StrokeJoin.round,
     );
   }
 
-  /// 中文：以接近 Sourcetree 的固定 2 像素宽度绘制车道竖线。
+  /// 中文：在连线穿过其他车道处留出背景色间隙，不切断两端所在的车道。
   ///
-  /// English: Draws a lane's vertical rail at a Sourcetree-like fixed
-  /// two-pixel width.
-  void _drawVerticalRail(
-    Canvas canvas, {
-    required double x,
-    required double top,
-    required double bottom,
-    required Color color,
-  }) {
-    canvas.drawRect(
-      Rect.fromLTRB(x - 1, top, x + 1, bottom),
-      Paint()..color = color,
-    );
-  }
-
-  /// 中文：绘制当前活动车道到下一行目标车道的紧凑斜向连接。
-  ///
-  /// English: Draws a compact diagonal connection from an active lane to its
-  /// next-row target lane.
-  void _drawLaneConnection(
-    Canvas canvas, {
-    required int fromLane,
-    required int? toLane,
-    required double top,
-    required double centerY,
-    required double bottom,
-    required Color color,
-  }) {
-    final sourceX = _laneX(fromLane);
-    _drawVerticalRail(
-      canvas,
-      x: sourceX,
-      top: top,
-      bottom: centerY,
-      color: color,
-    );
-    if (toLane == null) return;
-    final targetX = _laneX(toLane);
+  /// English: Leaves a background gap where a connection crosses other lanes,
+  /// without cutting the lanes at either end.
+  void _drawCrossingGap(Canvas canvas, Offset node, Offset turn) {
+    final distance = (turn.dx - node.dx).abs();
+    const clearance = 4.0;
+    if (distance <= _historyGraphLaneSpacing(compact)) return;
     canvas.drawLine(
-      Offset(sourceX, centerY),
-      Offset(targetX, bottom),
+      Offset.lerp(node, turn, clearance / distance)!,
+      Offset.lerp(node, turn, 1 - clearance / distance)!,
       Paint()
-        ..color = color
-        ..strokeWidth = 2
-        ..strokeCap = StrokeCap.square,
+        ..color = backgroundColor
+        ..strokeWidth = 5,
     );
   }
 
@@ -3908,17 +3978,6 @@ class _CommitGraphPainter extends CustomPainter {
         oldDelegate.backgroundColor != backgroundColor;
   }
 }
-
-/// 中文：返回与当前主题一致的历史列表背景色。
-///
-/// English: Returns the history-list background color for the active theme.
-Color _historyBackground(ColorScheme colors) => colors.surface;
-
-/// 中文：返回提交图背景色，使其与历史列表保持一致。
-///
-/// English: Returns the commit-graph background color, matching the history
-/// list.
-Color _graphBackground(ColorScheme colors) => _historyBackground(colors);
 
 /// 中文：按提交图颜色索引返回设计规范中的车道颜色，超过八条时循环复用。
 ///
@@ -3996,7 +4055,6 @@ class _RefLabel extends StatelessWidget {
     };
     return Container(
       key: ValueKey<String>('commit-ref-$label'),
-      constraints: const BoxConstraints(maxWidth: 180),
       padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 1),
       decoration: BoxDecoration(
         color: background,
@@ -4006,16 +4064,13 @@ class _RefLabel extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 10, color: foreground),
+          Icon(icon, size: GitDesktopSize.iconSm, color: foreground),
           const SizedBox(width: 2),
           Flexible(
             child: Text(
               label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.labelSmall?.copyWith(
                 color: foreground,
-                fontSize: 10,
                 fontWeight: FontWeight.w600,
               ),
             ),
@@ -4048,7 +4103,7 @@ class _AheadLabel extends StatelessWidget {
         style: Theme.of(context).textTheme.labelSmall?.copyWith(
           color: GitDesktopColors.of(context).textOnAccent,
           fontSize: 10,
-          fontWeight: FontWeight.w700,
+          fontWeight: FontWeight.w600,
         ),
       ),
     );
@@ -4202,7 +4257,7 @@ class _CommitChangesPaneState extends State<_CommitChangesPane> {
     final files = repository.commitChanges;
     final widthKey = widget.layoutKey;
     return Material(
-      color: Theme.of(context).colorScheme.surface,
+      color: GitDesktopColors.of(context).bgPanel,
       child: Column(
         children: [
           _PaneHeader(
@@ -4304,14 +4359,16 @@ class _CommitFileList extends StatelessWidget {
         message: '此提交没有可显示的文件差异。',
       );
     }
-    return ListView.builder(
-      itemExtent: _scaledDenseHeight(context, 34),
-      itemCount: files.length,
-      itemBuilder: (context, index) => _CommitFileTile(
-        file: files[index],
-        onTap: onSelected == null ? null : () => onSelected!(files[index]),
-        onContextAction: onContextAction,
-        canResetToCommit: canResetToCommit,
+    return _SelectionPane(
+      child: ListView.builder(
+        itemExtent: _scaledDenseHeight(context, GitDesktopSize.rowList),
+        itemCount: files.length,
+        itemBuilder: (context, index) => _CommitFileTile(
+          file: files[index],
+          onTap: onSelected == null ? null : () => onSelected!(files[index]),
+          onContextAction: onContextAction,
+          canResetToCommit: canResetToCommit,
+        ),
       ),
     );
   }
@@ -4338,10 +4395,6 @@ class _CommitFileTile extends StatelessWidget {
     final fileName = file.path.split('/').last;
     final slash = file.path.lastIndexOf('/');
     final parentPath = slash <= 0 ? '' : file.path.substring(0, slash);
-    final stats = [
-      if (file.additions case final int value) '+$value',
-      if (file.deletions case final int value) '−$value',
-    ].join(' ');
     final supportsResetToCommit =
         file.isPathValidUtf8 &&
         switch (file.kind) {
@@ -4462,7 +4515,9 @@ class _CommitFileTile extends StatelessWidget {
           child: InkWell(
             onTap: onTap,
             child: Container(
-              color: file.isSelected ? colors.secondaryContainer : null,
+              color: file.isSelected
+                  ? ListTileTheme.of(context).selectedTileColor
+                  : null,
               padding: const EdgeInsets.symmetric(horizontal: 8),
               child: Row(
                 children: [
@@ -4494,13 +4549,10 @@ class _CommitFileTile extends StatelessWidget {
                       ],
                     ),
                   ),
-                  if (stats.isNotEmpty)
-                    Text(
-                      stats,
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: colors.onSurfaceVariant,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
+                  if (file.additions != null || file.deletions != null)
+                    _ChangeCounts(
+                      additions: file.additions,
+                      deletions: file.deletions,
                     ),
                 ],
               ),
@@ -4583,7 +4635,7 @@ class _ChangesPaneState extends State<_ChangesPane> {
     final memory = WorkspaceLayoutMemory.of(context);
     final repository = widget.repository;
     return Material(
-      color: Theme.of(context).colorScheme.surface,
+      color: GitDesktopColors.of(context).bgPanel,
       child: Column(
         children: [
           _PaneHeader(
@@ -4883,9 +4935,17 @@ class _ChangeListState extends State<_ChangeList> {
     _notifySelectionAfterFrame();
   }
 
+  /// 中文：同步新的文件列表与模型选择；只有文件列表或实际选择变化时才重新发布，
+  /// 避免拖动分栏等纯布局重建在每一帧触发应用层的菜单状态计算。
+  ///
+  /// English: Syncs the new file list and model selection, publishing again
+  /// only when the list or the effective selection changed, so layout-only
+  /// rebuilds such as dragging a divider do not recompute menu state on every
+  /// frame.
   @override
   void didUpdateWidget(_ChangeList oldWidget) {
     super.didUpdateWidget(oldWidget);
+    final previousKeys = {..._selectedKeys};
     final available = widget.changes.map(_changeSelectionKey).toSet();
     _selectedKeys.removeWhere((key) => !available.contains(key));
     final previousModelSelection = oldWidget.changes
@@ -4902,7 +4962,11 @@ class _ChangeListState extends State<_ChangeList> {
         ..clear()
         ..addAll(modelSelection);
     }
-    _notifySelectionAfterFrame();
+    if (!identical(oldWidget.changes, widget.changes) ||
+        oldWidget.onSelectionChanged != widget.onSelectionChanged ||
+        !setEquals(previousKeys, _selectedKeys)) {
+      _notifySelectionAfterFrame();
+    }
   }
 
   /// Publishes the effective local multi-selection after the current build.
@@ -5087,9 +5151,15 @@ class _ChangeGroupViewport extends StatelessWidget {
 
   final Widget child;
 
+  /// 中文：裁剪滚动内容并为该文件组提供独立选中态。
+  /// English: Clips the scroll view and scopes selection to this file group.
   @override
   Widget build(BuildContext context) {
-    return ClipRect(child: SingleChildScrollView(primary: false, child: child));
+    return _SelectionPane(
+      child: ClipRect(
+        child: SingleChildScrollView(primary: false, child: child),
+      ),
+    );
   }
 }
 
@@ -5222,7 +5292,7 @@ class _ChangeGroup extends StatelessWidget {
         ),
         for (final change in changes)
           SizedBox(
-            height: _scaledDenseHeight(context, 34),
+            height: _scaledDenseHeight(context, GitDesktopSize.rowList),
             child: _ChangeTile(
               change: change,
               isSelected: selectedKeys.contains(_changeSelectionKey(change)),
@@ -5356,10 +5426,6 @@ class _ChangeTile extends StatelessWidget {
     final String fileName = change.path.split('/').last;
     final int slash = change.path.lastIndexOf('/');
     final String parentPath = slash <= 0 ? '' : change.path.substring(0, slash);
-    final String stats = [
-      if (change.additions case final int value) '+$value',
-      if (change.deletions case final int value) '−$value',
-    ].join(' ');
 
     final content = Semantics(
       key: ValueKey<String>(
@@ -5375,7 +5441,9 @@ class _ChangeTile extends StatelessWidget {
         child: InkWell(
           onTap: onTap,
           child: Container(
-            color: isSelected ? colors.primary : null,
+            color: isSelected
+                ? ListTileTheme.of(context).selectedTileColor
+                : null,
             padding: const EdgeInsets.symmetric(horizontal: 8),
             child: Row(
               children: [
@@ -5424,7 +5492,7 @@ class _ChangeTile extends StatelessWidget {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.bodySmall?.copyWith(
-                            color: isSelected ? colors.onPrimary : null,
+                            color: colors.onSurface,
                           ),
                         ),
                       ),
@@ -5436,9 +5504,7 @@ class _ChangeTile extends StatelessWidget {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: theme.textTheme.labelSmall?.copyWith(
-                              color: isSelected
-                                  ? colors.onPrimary.withValues(alpha: .82)
-                                  : colors.onSurfaceVariant,
+                              color: colors.onSurfaceVariant,
                             ),
                           ),
                         ),
@@ -5446,15 +5512,10 @@ class _ChangeTile extends StatelessWidget {
                     ],
                   ),
                 ),
-                if (stats.isNotEmpty)
-                  Text(
-                    stats,
-                    style: theme.textTheme.labelSmall?.copyWith(
-                      color: isSelected
-                          ? colors.onPrimary.withValues(alpha: .82)
-                          : colors.onSurfaceVariant,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
+                if (change.additions != null || change.deletions != null)
+                  _ChangeCounts(
+                    additions: change.additions,
+                    deletions: change.deletions,
                   ),
               ],
             ),
@@ -5744,6 +5805,40 @@ String _changeKindLabel(RepositoryChangeKind kind) {
   };
 }
 
+class _ChangeCounts extends StatelessWidget {
+  const _ChangeCounts({required this.additions, required this.deletions});
+  final int? additions;
+  final int? deletions;
+
+  /// 中文：按 Git 提供的增删计数显示符号和颜色，未知值留空。
+  /// English: Shows signed, color-coded Git counts, omitting unavailable values.
+  @override
+  Widget build(BuildContext context) {
+    final tokens = GitDesktopColors.of(context);
+    return Text.rich(
+      TextSpan(
+        children: [
+          if (additions != null)
+            TextSpan(
+              text: '+$additions',
+              style: TextStyle(color: tokens.gitAdded),
+            ),
+          if (additions != null && deletions != null) const TextSpan(text: ' '),
+          if (deletions != null)
+            TextSpan(
+              text: '−$deletions',
+              style: TextStyle(color: tokens.gitDeleted),
+            ),
+        ],
+      ),
+      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+        fontFamily: 'monospace',
+        fontWeight: FontWeight.w400,
+      ),
+    );
+  }
+}
+
 class _ChangeStatusBadge extends StatelessWidget {
   const _ChangeStatusBadge({required this.kind});
 
@@ -5756,17 +5851,19 @@ class _ChangeStatusBadge extends StatelessWidget {
     final GitDesktopColors tokens = GitDesktopColors.of(context);
     final (String, Color) display = switch (kind) {
       RepositoryChangeKind.modified => ('M', tokens.gitModified),
-      RepositoryChangeKind.added => ('+', tokens.gitAdded),
+      RepositoryChangeKind.added => ('A', tokens.gitAdded),
       RepositoryChangeKind.deleted => ('D', tokens.gitDeleted),
       RepositoryChangeKind.renamed => ('R', tokens.gitRenamed),
       RepositoryChangeKind.copied => ('C', tokens.gitRenamed),
       RepositoryChangeKind.untracked => ('?', tokens.gitUntracked),
-      RepositoryChangeKind.conflicted => ('!', tokens.gitConflict),
+      RepositoryChangeKind.conflicted => ('U', tokens.gitConflict),
     };
 
     return Container(
-      width: 18,
-      height: 18,
+      constraints: const BoxConstraints(
+        minWidth: GitDesktopSize.iconLg,
+        minHeight: GitDesktopSize.iconLg,
+      ),
       alignment: Alignment.center,
       decoration: BoxDecoration(
         color: display.$2.withValues(alpha: .14),
@@ -5776,24 +5873,116 @@ class _ChangeStatusBadge extends StatelessWidget {
         display.$1,
         style: Theme.of(context).textTheme.labelSmall?.copyWith(
           color: display.$2,
-          fontWeight: FontWeight.w700,
+          fontWeight: FontWeight.w600,
         ),
       ),
     );
   }
 }
 
-class _DiffPreview extends StatelessWidget {
+const _diffGutterWidth = 38.0;
+const _diffMaxWidth = 32768.0;
+const _hunkButtonPadding = 6.0;
+
+/// 中文：返回区块按钮的可见文字，供显示和宽度测量共用。
+/// English: Returns the hunk action label for both display and measurement.
+String _hunkActionLabel(RepositoryDiffHunkAction action) => switch (action) {
+  RepositoryDiffHunkAction.stage => '暂存区块',
+  RepositoryDiffHunkAction.discard => '放弃区块',
+  RepositoryDiffHunkAction.unstage => '取消暂存区块',
+  RepositoryDiffHunkAction.revertCommitted => '回滚区块',
+};
+
+class _DiffPreview extends StatefulWidget {
   const _DiffPreview({required this.diff, this.onBack, this.onHunkAction});
 
   final DiffViewData diff;
   final VoidCallback? onBack;
   final RepositoryDiffHunkActionCallback? onHunkAction;
 
-  /// 中文：构建当前组件的界面。
-  /// English: Builds the current component UI.
+  /// 中文：创建当前预览独有的行宽缓存。
+  /// English: Creates a width cache scoped to this mounted preview.
   @override
-  Widget build(BuildContext context) {
+  State<_DiffPreview> createState() => _DiffPreviewState();
+}
+
+class _DiffPreviewState extends State<_DiffPreview> {
+  (
+    DiffViewData,
+    TextStyle,
+    TextStyle,
+    TextScaler,
+    TextDirection,
+    Locale?,
+    bool,
+  )?
+  _measurementKey;
+  double _measuredWidth = 0;
+
+  /// 中文：按实际字形测量正文及可见按钮；相同补丁和排版复用结果。
+  /// English: Measures shaped text and visible actions once per diff and typography configuration.
+  double _contentWidth(BuildContext context, TextStyle body, TextStyle button) {
+    final diff = widget.diff;
+    final scaler = MediaQuery.textScalerOf(context);
+    final direction = Directionality.of(context);
+    final locale = Localizations.maybeLocaleOf(context);
+    final hasActions =
+        widget.onHunkAction != null && diff.hunkActions.isNotEmpty;
+    final key = (diff, body, button, scaler, direction, locale, hasActions);
+    if (key == _measurementKey) return _measuredWidth;
+    final painter = TextPainter(
+      textDirection: direction,
+      textScaler: scaler,
+      locale: locale,
+      maxLines: 1,
+    );
+    double measure(String text, TextStyle style) {
+      painter.text = TextSpan(text: text, style: style);
+      painter.layout();
+      return painter.width.ceilToDouble();
+    }
+
+    var widest = 0.0;
+    try {
+      final actionsWidth = hasActions
+          ? diff.hunkActions.fold(
+              0.0,
+              (width, action) =>
+                  width +
+                  measure(_hunkActionLabel(action), button) +
+                  2 * _hunkButtonPadding,
+            )
+          : 0.0;
+      for (final line in diff.lines) {
+        final buttons =
+            line.kind == DiffLineKind.hunkHeader && line.hunkIndex != null
+            ? actionsWidth
+            : 0.0;
+        widest = math.max(
+          widest,
+          2 * _diffGutterWidth + measure(line.text, body) + buttons,
+        );
+        if (widest >= _diffMaxWidth) break;
+      }
+    } finally {
+      painter.dispose();
+    }
+    _measurementKey = key;
+    return _measuredWidth = math.min(widest, _diffMaxWidth);
+  }
+
+  /// 中文：在当前窗格焦点主题下显示文件差异。
+  /// English: Builds the file diff inside its focus-aware pane.
+  @override
+  Widget build(BuildContext context) =>
+      _SelectionPane(child: _buildPreview(context));
+
+  /// 中文：根据当前文件差异构建预览或空状态，不持有资源。
+  /// English: Renders the current file diff or its empty state.
+  Widget _buildPreview(BuildContext context) {
+    final diff = widget.diff;
+    final onBack = widget.onBack;
+    final onHunkAction = widget.onHunkAction;
     final ColorScheme colors = Theme.of(context).colorScheme;
     if (diff.path == null) {
       return const _PaneEmptyState(
@@ -5812,6 +6001,21 @@ class _DiffPreview extends StatelessWidget {
       );
     }
 
+    final labelStyle = DefaultTextStyle.of(
+      context,
+    ).style.merge(Theme.of(context).textTheme.labelSmall);
+    final bold = MediaQuery.boldTextOf(context);
+    final bodyStyle = labelStyle.copyWith(
+      fontFamily: 'monospace',
+      fontSize: 12,
+      height: 18 / 12,
+      fontWeight: bold ? FontWeight.bold : FontWeight.w400,
+    );
+    final measuredWidth = _contentWidth(
+      context,
+      bodyStyle,
+      bold ? labelStyle.copyWith(fontWeight: FontWeight.bold) : labelStyle,
+    );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -5861,17 +6065,9 @@ class _DiffPreview extends StatelessWidget {
                 )
               : LayoutBuilder(
                   builder: (context, constraints) {
-                    final longestLine = diff.lines.fold<int>(
-                      0,
-                      (longest, line) => math.max(longest, line.text.length),
-                    );
-                    final textScale = math.max(
-                      1.0,
-                      MediaQuery.textScalerOf(context).scale(1),
-                    );
                     final contentWidth = math.max(
                       constraints.maxWidth,
-                      math.min(32768.0, 118 + longestLine * 7.2 * textScale),
+                      measuredWidth,
                     );
                     return SingleChildScrollView(
                       key: const ValueKey('diff-horizontal-scroll'),
@@ -5895,6 +6091,7 @@ class _DiffPreview extends StatelessWidget {
                               ),
                               child: _DiffLine(
                                 line: line,
+                                bodyStyle: bodyStyle,
                                 hunkActions: canAct
                                     ? diff.hunkActions
                                     : const [],
@@ -5916,11 +6113,13 @@ class _DiffPreview extends StatelessWidget {
 class _DiffLine extends StatelessWidget {
   const _DiffLine({
     required this.line,
+    required this.bodyStyle,
     this.hunkActions = const [],
     this.onHunkAction,
   });
 
   final DiffLineViewData line;
+  final TextStyle bodyStyle;
   final List<RepositoryDiffHunkAction> hunkActions;
   final RepositoryDiffHunkActionCallback? onHunkAction;
 
@@ -5953,12 +6152,7 @@ class _DiffLine extends StatelessWidget {
               maxLines: 1,
               overflow: TextOverflow.clip,
               softWrap: false,
-              style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                color: foreground,
-                fontFamily: 'monospace',
-                fontSize: 11,
-                height: 1.45,
-              ),
+              style: bodyStyle.copyWith(color: foreground),
             ),
           ),
           if (onHunkAction != null && line.hunkIndex != null)
@@ -5978,17 +6172,14 @@ class _DiffLine extends StatelessWidget {
                   },
                   style: TextButton.styleFrom(
                     minimumSize: const Size(0, 20),
-                    padding: const EdgeInsets.symmetric(horizontal: 6),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: _hunkButtonPadding,
+                    ),
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     visualDensity: VisualDensity.compact,
                     textStyle: Theme.of(context).textTheme.labelSmall,
                   ),
-                  child: Text(switch (action) {
-                    RepositoryDiffHunkAction.stage => '暂存区块',
-                    RepositoryDiffHunkAction.discard => '放弃区块',
-                    RepositoryDiffHunkAction.unstage => '取消暂存区块',
-                    RepositoryDiffHunkAction.revertCommitted => '回滚区块',
-                  }),
+                  child: Text(_hunkActionLabel(action)),
                 ),
               ),
         ],
@@ -6008,7 +6199,7 @@ class _LineNumber extends StatelessWidget {
   Widget build(BuildContext context) {
     final ColorScheme colors = Theme.of(context).colorScheme;
     return Container(
-      width: 38,
+      width: _diffGutterWidth,
       padding: const EdgeInsets.only(right: 5),
       alignment: Alignment.centerRight,
       decoration: BoxDecoration(
@@ -6018,7 +6209,9 @@ class _LineNumber extends StatelessWidget {
       child: Text(
         value?.toString() ?? '',
         style: Theme.of(context).textTheme.labelSmall?.copyWith(
-          color: colors.onSurfaceVariant,
+          color: GitDesktopColors.of(context).textSubtle,
+          fontWeight: FontWeight.w400,
+          height: 16 / 11,
           fontFamily: 'monospace',
           fontFeatures: const [FontFeature.tabularFigures()],
         ),
@@ -6100,7 +6293,17 @@ class _CommitDetailsContent extends StatelessWidget {
                 for (final CommitReferenceViewData ref in _detailReferences(
                   details,
                 ))
-                  _RefLabel(label: ref.label, kind: _detailsRefKind(ref)),
+                  _RefLabel(
+                    label: ref.label,
+                    kind: _detailsRefKind(ref),
+                    graphColor: switch (details.graphColorIndex) {
+                      final index? => _laneColor(
+                        GitDesktopColors.of(context),
+                        index,
+                      ),
+                      null => null,
+                    },
+                  ),
               ],
             ),
           ],
@@ -6489,7 +6692,7 @@ class _PaneHeader extends StatelessWidget {
     final ThemeData theme = Theme.of(context);
     final ColorScheme colors = theme.colorScheme;
     return Container(
-      height: _scaledDenseHeight(context, 34),
+      height: _scaledDenseHeight(context, GitDesktopSize.rowList),
       padding: const EdgeInsets.symmetric(horizontal: 10),
       decoration: BoxDecoration(
         color: colors.surfaceContainerLow,
@@ -6558,7 +6761,7 @@ class _SectionHeader extends StatelessWidget {
               title.toUpperCase(),
               style: theme.textTheme.labelSmall?.copyWith(
                 color: colors.onSurfaceVariant,
-                fontWeight: FontWeight.w700,
+                fontWeight: FontWeight.w600,
                 letterSpacing: .55,
               ),
             ),
@@ -6733,7 +6936,7 @@ class _HistorySplitBar extends StatelessWidget {
             slider: true,
             child: Container(
               key: const ValueKey<String>('history-split-bar'),
-              height: _scaledDenseHeight(context, 34),
+              height: _scaledDenseHeight(context, GitDesktopSize.rowList),
               padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
               decoration: BoxDecoration(
                 border: Border(
@@ -6976,7 +7179,7 @@ class _RepositoryLoadingSkeleton extends StatelessWidget {
                       return const Row(
                         children: [
                           SizedBox(
-                            width: 232,
+                            width: GitDesktopSize.sidebarWidth,
                             child: _LoadingSkeletonNavigationPane(),
                           ),
                           VerticalDivider(width: 1),
@@ -6993,7 +7196,7 @@ class _RepositoryLoadingSkeleton extends StatelessWidget {
                       return const Row(
                         children: [
                           SizedBox(
-                            width: 216,
+                            width: GitDesktopSize.sidebarWidth,
                             child: _LoadingSkeletonNavigationPane(),
                           ),
                           VerticalDivider(width: 1),
@@ -7033,10 +7236,10 @@ class _LoadingSkeletonToolbar extends StatelessWidget {
     final ThemeData theme = Theme.of(context);
     final ColorScheme colors = theme.colorScheme;
     return Container(
-      height: 64,
+      height: _scaledDenseHeight(context, GitDesktopSize.toolbarButton),
       padding: const EdgeInsets.symmetric(horizontal: 14),
       decoration: BoxDecoration(
-        color: colors.surfaceContainerLow,
+        color: GitDesktopColors.of(context).bgToolbar,
         border: Border(bottom: BorderSide(color: colors.outlineVariant)),
       ),
       child: Row(

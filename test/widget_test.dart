@@ -2,6 +2,7 @@ import 'dart:io';
 import 'dart:ui' show PointerDeviceKind, SemanticsAction, Tristate;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/gestures.dart' show kSecondaryMouseButton;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -219,6 +220,58 @@ void main() {
     expect(find.text('克隆仓库'), findsOneWidget);
     expect(find.text('初始化仓库'), findsOneWidget);
   });
+
+  testWidgets(
+    'empty library stacks actions at large text scales and keeps them usable',
+    (tester) async {
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final calls = <String>[];
+      for (final narrow in [false, true]) {
+        await tester.binding.setSurfaceSize(
+          narrow ? const Size(360, 360) : const Size(1280, 800),
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            home: Builder(
+              builder: (context) => MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(textScaler: TextScaler.linear(narrow ? 2 : 1)),
+                child: RepositoryLibraryPage(
+                  repositories: const [],
+                  activePath: null,
+                  onRepositorySelected: (_) async {},
+                  onOpenRepository: () => calls.add('open'),
+                  onCloneRepository: () => calls.add('clone'),
+                  onInitializeRepository: () => calls.add('init'),
+                ),
+              ),
+            ),
+          ),
+        );
+        final open = find.text('打开仓库');
+        final clone = find.text('克隆仓库');
+        if (narrow) {
+          expect(
+            tester.getCenter(clone).dy,
+            greaterThan(tester.getCenter(open).dy),
+          );
+        } else {
+          expect(
+            tester.getCenter(clone).dx,
+            greaterThan(tester.getCenter(open).dx),
+          );
+        }
+        for (final action in [open, clone, find.text('初始化仓库')]) {
+          await tester.ensureVisible(action);
+          await tester.tap(action);
+          await tester.pumpAndSettle();
+        }
+        expect(tester.takeException(), isNull);
+      }
+      expect(calls, ['open', 'clone', 'init', 'open', 'clone', 'init']);
+    },
+  );
 
   testWidgets('keeps cherry-pick recovery actions available in the toolbar', (
     tester,
@@ -1276,11 +1329,18 @@ void main() {
       matching: find.byWidgetPredicate(
         (widget) =>
             widget is Container &&
-            widget.constraints?.minHeight == 31 &&
-            widget.constraints?.maxHeight == 31,
+            widget.constraints?.minHeight == GitDesktopSize.rowList &&
+            widget.constraints?.maxHeight == GitDesktopSize.rowList,
       ),
     );
-    expect(tester.widget<Container>(selectedTile).color, isNotNull);
+    final tokens = GitDesktopColors.of(tester.element(feature));
+    expect(tester.widget<Container>(selectedTile).color, tokens.bgSelected);
+    await tester.tap(find.text('暂无提交'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<Container>(selectedTile).color,
+      tokens.bgSelectedMuted,
+    );
 
     await tester.tap(feature);
     await tester.pump(const Duration(milliseconds: 50));
@@ -1673,7 +1733,7 @@ void main() {
       relativeDate: '今天',
       references: [
         CommitReferenceViewData(
-          label: 'testtag',
+          label: 'release/desktop/2026-12-long-tag',
           kind: CommitReferenceKind.tag,
         ),
       ],
@@ -1694,8 +1754,18 @@ void main() {
       ),
     );
 
-    final tagLabel = find.byKey(const ValueKey<String>('commit-ref-testtag'));
+    final tagLabel = find.byKey(
+      const ValueKey<String>('commit-ref-release/desktop/2026-12-long-tag'),
+    );
     expect(tagLabel, findsOneWidget);
+    final scroll = tester.state<ScrollableState>(
+      find.ancestor(of: tagLabel, matching: find.byType(Scrollable)).first,
+    );
+    expect(scroll.position.axisDirection, AxisDirection.right);
+    expect(scroll.position.maxScrollExtent, greaterThan(0));
+    scroll.position.jumpTo(scroll.position.maxScrollExtent);
+    await tester.pump();
+    expect(tester.takeException(), isNull);
     expect(
       find.descendant(of: tagLabel, matching: find.byIcon(GitDesktopIcons.tag)),
       findsOneWidget,
@@ -1708,6 +1778,52 @@ void main() {
       findsNothing,
     );
   });
+
+  testWidgets(
+    'a short ref leaves its unused column width to the commit subject',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(900, 500));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final subject = List.filled(40, 'commit ').join();
+      final commits = [
+        for (final ref in ['v1', List.filled(30, 'tag').join()])
+          CommitViewData(
+            oid: ref,
+            shortOid: ref.substring(0, 2),
+            subject: subject,
+            author: 'Tester',
+            relativeDate: '今天',
+            references: [
+              CommitReferenceViewData(
+                label: ref,
+                kind: CommitReferenceKind.tag,
+              ),
+            ],
+          ),
+      ];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: RepositoryHistoryPane(
+              onSelected: null,
+              repository: RepositoryViewData(
+                name: 'example',
+                path: '/tmp/example',
+                currentBranch: 'main',
+                commits: commits,
+              ),
+            ),
+          ),
+        ),
+      );
+      final subjects = find.text(subject);
+      expect(subjects, findsNWidgets(2));
+      expect(
+        tester.getSize(subjects.first).width,
+        greaterThan(tester.getSize(subjects.last).width + 50),
+      );
+    },
+  );
 
   testWidgets('keeps same-named commit branches and tags distinct', (
     tester,
@@ -1975,6 +2091,35 @@ void main() {
     expect(borderColor('demo/graph-docs'), GitDesktopColors.light.lane3);
     expect(borderColor('demo/graph-foundation'), GitDesktopColors.light.lane4);
     expect(borderColor('demo/graph-api'), GitDesktopColors.light.lane5);
+  });
+
+  testWidgets('paints commit detail branch labels in their graph color', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: Scaffold(
+          body: RepositoryCommitDetailsPane(
+            details: CommitDetailsViewData(
+              oid: 'release',
+              subject: 'release',
+              author: 'tester',
+              authoredAt: 'now',
+              refs: ['release'],
+              currentBranch: 'main',
+              primaryLocalBranch: 'main',
+              graphColorIndex: 1,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    final label = tester.widget<Container>(
+      find.byKey(const ValueKey<String>('commit-ref-release')),
+    );
+    final border = (label.decoration! as BoxDecoration).border! as Border;
+    expect(border.top.color, GitDesktopColors.light.lane2);
   });
 
   testWidgets('keeps loaded history visible when the current tip is absent', (
@@ -2716,6 +2861,26 @@ void main() {
       tester.state<ScrollableState>(scrollable).position.pixels,
       greaterThan(0),
     );
+    final position = tester.state<ScrollableState>(scrollable).position;
+    position.jumpTo(position.maxScrollExtent);
+    await tester.pump();
+    final paragraph = tester.renderObject<RenderParagraph>(
+      find.descendant(
+        of: find.text(longDiffLine),
+        matching: find.byType(RichText),
+      ),
+    );
+    final lastGlyph = paragraph
+        .getBoxesForSelection(
+          TextSelection(
+            baseOffset: longDiffLine.length - 1,
+            extentOffset: longDiffLine.length,
+          ),
+        )
+        .single;
+    final rightEdge = paragraph.localToGlobal(Offset(lastGlyph.right, 0)).dx;
+    expect(rightEdge, lessThanOrEqualTo(tester.getRect(horizontal).right + 1));
+    expect(rightEdge, greaterThan(tester.getRect(horizontal).left));
     expect(find.text('提交信息'), findsOneWidget);
     expect(find.text('历史'), findsNothing);
     expect(find.text('提交详情'), findsNothing);

@@ -31,6 +31,7 @@ ThemeData buildGitDesktopTheme(Brightness brightness) {
     colorScheme: colors,
     extensions: <ThemeExtension<dynamic>>[tokens],
     scaffoldBackgroundColor: tokens.bgApp,
+    hoverColor: tokens.bgHover,
     textTheme: textTheme,
     dividerTheme: DividerThemeData(
       color: tokens.border,
@@ -57,7 +58,7 @@ ThemeData buildGitDesktopTheme(Brightness brightness) {
       hintStyle: textTheme.bodySmall?.copyWith(color: tokens.textSubtle),
       border: _inputBorder(tokens.border),
       enabledBorder: _inputBorder(tokens.border),
-      focusedBorder: _inputBorder(tokens.accent, width: 1.5),
+      focusedBorder: _inputBorder(tokens.accentRing, width: 1.5),
       errorBorder: _inputBorder(tokens.danger),
       focusedErrorBorder: _inputBorder(tokens.danger, width: 1.5),
     ),
@@ -101,8 +102,10 @@ ThemeData buildGitDesktopTheme(Brightness brightness) {
     ),
     listTileTheme: ListTileThemeData(
       dense: true,
-      minVerticalPadding: 2,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+      minVerticalPadding: GitDesktopSpace.s2,
+      contentPadding: const EdgeInsets.symmetric(
+        horizontal: GitDesktopSpace.s12,
+      ),
       iconColor: tokens.textMuted,
       textColor: tokens.text,
       selectedColor: tokens.text,
@@ -111,7 +114,9 @@ ThemeData buildGitDesktopTheme(Brightness brightness) {
     checkboxTheme: CheckboxThemeData(
       side: BorderSide(color: tokens.borderStrong),
       checkColor: WidgetStatePropertyAll(tokens.textOnAccent),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(4)),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(GitDesktopRadius.xs),
+      ),
     ),
     progressIndicatorTheme: ProgressIndicatorThemeData(
       color: tokens.accent,

@@ -98,12 +98,6 @@ func gitDesktopCanPerformWindowPlacement(_ keyWindow: NSWindow?) -> Bool {
 private let gitDesktopWorkspaceTabbingIdentifier =
   "com.yeknom.git_desktop.workspace"
 let gitDesktopWorkspaceTabStripHeight: CGFloat = 29
-/// Internal pasteboard type that confines workspace-tab drags to this app.
-/// 中文：限制工作区标签拖动只在本应用标签条内识别的内部剪贴板类型。
-private let gitDesktopWorkspaceTabDragType = NSPasteboard.PasteboardType(
-  "com.yeknom.git-desktop.workspace-tab"
-)
-
 /// 中文：返回标签拖动松手位置对应的最终索引，索引按移除源标签后计算。
 ///
 /// English: Returns the final tab index for a drop location, calculated after
@@ -170,13 +164,13 @@ func gitDesktopAdjacentTabIndex(
   return ((currentIndex + offset) % tabCount + tabCount) % tabCount
 }
 
-/// 中文：为从标签组移出的窗口计算仍处于屏幕可见区域内的轻微错位位置。
+/// 中文：拖出时按落点放置窗口，菜单拆窗时使用错位位置，两者均限制在可见区域内。
 ///
-/// English: Computes a slightly cascaded frame for a detached tab while
-/// keeping the complete window within the display's visible frame.
+/// Places a detached window at its drop point or cascades a menu detachment.
 func gitDesktopDetachedWindowFrame(
   currentFrame: NSRect,
   visibleFrame: NSRect,
+  dropPoint: NSPoint? = nil,
   offset: CGFloat = 24
 ) -> NSRect {
   guard visibleFrame.width > 0, visibleFrame.height > 0 else {
@@ -184,14 +178,46 @@ func gitDesktopDetachedWindowFrame(
   }
   let width = min(currentFrame.width, visibleFrame.width)
   let height = min(currentFrame.height, visibleFrame.height)
+  let x = dropPoint.map { $0.x - width / 2 } ?? (currentFrame.minX + offset)
+  let y = dropPoint.map { $0.y - height + 12 } ?? (currentFrame.minY - offset)
   let maximumX = max(visibleFrame.minX, visibleFrame.maxX - width)
   let maximumY = max(visibleFrame.minY, visibleFrame.maxY - height)
   return NSRect(
-    x: min(max(currentFrame.minX + offset, visibleFrame.minX), maximumX),
-    y: min(max(currentFrame.minY - offset, visibleFrame.minY), maximumY),
+    x: min(max(x, visibleFrame.minX), maximumX),
+    y: min(max(y, visibleFrame.minY), maximumY),
     width: width,
     height: height
   )
+}
+
+/// 中文：计算拖出标签后跟手窗口的位置：水平保持按下时的抓取点，指针落在标题栏内，
+/// 窗口顶部不越过菜单栏。横向与下方不限制，和系统拖动窗口一致。
+///
+/// English: Places the window that follows a torn-off tab. The horizontal grab
+/// point is kept, the pointer rests in the title bar and the top edge stays
+/// below the menu bar. Other edges are free, like a native window drag.
+func gitDesktopTabDragWindowFrame(
+  size: NSSize, pointer: NSPoint, grabX: CGFloat, visibleFrame: NSRect?
+) -> NSRect {
+  let top = min(pointer.y + 12, visibleFrame?.maxY ?? .greatestFiniteMagnitude)
+  return NSRect(
+    x: pointer.x - min(max(0, grabX), size.width), y: top - size.height,
+    width: size.width, height: size.height
+  )
+}
+
+/// 中文：返回拖动事件的屏幕坐标。事件所属窗口可能正随指针移动，因此优先使用事件
+/// 自带的全局坐标，避免按新窗口位置换算旧坐标而抖动。
+///
+/// English: Returns a drag event's screen point. Its window may be moving with
+/// the pointer, so the event's own global location is preferred over converting
+/// a stale window point through the new frame.
+func gitDesktopScreenPoint(of event: NSEvent) -> NSPoint {
+  guard let window = event.window else { return event.locationInWindow }
+  if let location = event.cgEvent?.location, let primary = NSScreen.screens.first {
+    return NSPoint(x: location.x, y: primary.frame.maxY - location.y)
+  }
+  return window.convertPoint(toScreen: event.locationInWindow)
 }
 
 /// 中文：把窗口按源屏幕中的相对中心位置移动到目标屏幕，并限制在目标可见区域。
@@ -340,14 +366,14 @@ final class GitDesktopWorkspaceTabButton: NSButton {
   let drawsLeadingDivider: Bool
   private(set) var closeButton: GitDesktopWorkspaceTabCloseButton!
   private var isPointerInside = false
-  private let dragAction: ((NSEvent) -> Void)?
+  private let dragAction: ((NSEvent, NSPoint) -> Void)?
 
   init(
     title: String,
     isSelected: Bool,
     drawsLeadingDivider: Bool,
     closeAction: @escaping () -> Void,
-    dragAction: ((NSEvent) -> Void)? = nil,
+    dragAction: ((NSEvent, NSPoint) -> Void)? = nil,
     action: @escaping () -> Void
   ) {
     isSelectedTab = isSelected
@@ -413,7 +439,7 @@ final class GitDesktopWorkspaceTabButton: NSButton {
           location.y - initialLocation.y
         )
         if distance >= 4 {
-          dragAction(nextEvent)
+          dragAction(nextEvent, initialLocation)
           return
         }
       case .leftMouseUp:
@@ -541,6 +567,116 @@ final class GitDesktopWorkspaceTabButton: NSButton {
   }
 }
 
+/// A mouse-transparent preview above the dragged window, aligned with the destination strip.
+/// 中文：预览浮在被拖窗口上方，与目标标签栏对齐；仅绘制动画，不接管输入或仓库状态。
+final class GitDesktopWindowMergePreview: NSPanel {
+  private(set) weak var destination: MainFlutterWindow?
+  let existingTitles: [String]
+  let incomingTitles: [String]
+  let activeIncomingIndex: Int
+  private var existingTabs: [NSView] = []
+  private var incomingTabs: [NSView] = []
+  private(set) var insertionIndex: Int?
+  private var animationRevision = 0
+
+  init(target: MainFlutterWindow, existing: [String], incoming: [String], active: Int) {
+    destination = target
+    existingTitles = existing
+    incomingTitles = incoming
+    activeIncomingIndex = active
+    super.init(contentRect: Self.stripFrame(for: target), styleMask: [.borderless, .nonactivatingPanel],
+               backing: .buffered, defer: false)
+    animationBehavior = .none
+    ignoresMouseEvents = true
+    hidesOnDeactivate = true
+    isExcludedFromWindowsMenu = true
+    hasShadow = false
+    level = NSWindow.Level(rawValue: target.level.rawValue + 1)
+    appearance = target.effectiveAppearance
+    backgroundColor = .windowBackgroundColor
+    setAccessibilityElement(false)
+    for (i, title) in (existing + incoming).enumerated() {
+      let isIncoming = i >= existing.count
+      let tab = GitDesktopWorkspaceTabButton(
+        title: title, isSelected: isIncoming && i - existing.count == active,
+        drawsLeadingDivider: true, closeAction: {}, action: {}
+      )
+      tab.closeButton.isHidden = true
+      tab.wantsLayer = true
+      tab.layer?.masksToBounds = true
+      if isIncoming {
+        tab.layer?.borderWidth = 1
+        tab.layer?.borderColor = NSColor.controlAccentColor.cgColor
+        incomingTabs.append(tab)
+      } else {
+        existingTabs.append(tab)
+      }
+      contentView?.addSubview(tab)
+    }
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(destinationClosed), name: NSWindow.willCloseNotification, object: target
+    )
+  }
+
+  @objc private func destinationClosed() {
+    destination = nil
+    orderOut(nil)
+  }
+
+  private static func stripFrame(for target: NSWindow) -> NSRect {
+    let content = target.contentRect(forFrameRect: target.frame)
+    return NSRect(x: content.minX, y: content.maxY - gitDesktopWorkspaceTabStripHeight,
+                  width: content.width, height: gitDesktopWorkspaceTabStripHeight)
+  }
+
+  func showInsertion(at index: Int) {
+    guard let destination else { return }
+    let newFrame = Self.stripFrame(for: destination)
+    let resized = frame.size != newFrame.size
+    if frame != newFrame { setFrame(newFrame, display: false) }
+    if !isVisible {
+      layOutTabs(at: index, expanded: false, animated: false)
+      orderFront(nil)
+    } else if insertionIndex == index && !resized {
+      return
+    }
+    insertionIndex = index
+    layOutTabs(at: index, expanded: true, animated: true)
+  }
+
+  func retract() {
+    guard let index = insertionIndex else { return }
+    insertionIndex = nil
+    layOutTabs(at: index, expanded: false, animated: true)
+  }
+
+  private func layOutTabs(at index: Int, expanded: Bool, animated: Bool) {
+    animationRevision += 1
+    let revision = animationRevision
+    let incomingCount = expanded ? incomingTabs.count : 0
+    let width = frame.width / CGFloat(existingTabs.count + incomingCount)
+    let animate = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    NSAnimationContext.runAnimationGroup { context in
+      context.duration = animate ? 0.16 : 0
+      context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+      for (i, tab) in existingTabs.enumerated() {
+        let slot = i < index ? i : i + incomingCount
+        let view = animate ? tab.animator() : tab
+        view.frame = NSRect(x: CGFloat(slot) * width, y: 0, width: width, height: frame.height)
+      }
+      for (i, tab) in incomingTabs.enumerated() {
+        let slot = expanded ? index + i : index
+        let view = animate ? tab.animator() : tab
+        view.frame = NSRect(x: CGFloat(slot) * width, y: 0, width: expanded ? width : 0, height: frame.height)
+        view.alphaValue = expanded ? 1 : 0
+      }
+    } completionHandler: { [weak self] in
+      guard animated, !expanded, let self, self.animationRevision == revision else { return }
+      self.orderOut(nil)
+    }
+  }
+}
+
 /// 中文：描述一个矩形标签的可见状态与选择动作，不持有原生窗口生命周期。
 ///
 /// English: Describes one rectangular tab's visible state and selection action
@@ -554,6 +690,14 @@ struct GitDesktopWorkspaceTabDefinition {
   let title: String
   let isSelected: Bool
   let closeAction: () -> Void
+  let detachAction: ((NSPoint) -> Void)?
+  /// Tears the tab off into a window that follows the pointer until release.
+  /// Receives the screen point and the grab offset from the window's left edge;
+  /// returns false when live tearing is unavailable.
+  ///
+  /// 中文：把标签拆成跟随指针的窗口并跟踪到松手；参数为屏幕坐标和距窗口左边缘的
+  /// 抓取偏移，无法实时拆窗时返回 false。
+  let tearOffAction: ((NSPoint, CGFloat) -> Bool)?
   let moveAction: ((Int) -> Void)?
   let action: () -> Void
 
@@ -566,11 +710,15 @@ struct GitDesktopWorkspaceTabDefinition {
     isSelected: Bool,
     closeAction: @escaping () -> Void,
     moveAction: ((Int) -> Void)? = nil,
+    detachAction: ((NSPoint) -> Void)? = nil,
+    tearOffAction: ((NSPoint, CGFloat) -> Bool)? = nil,
     action: @escaping () -> Void
   ) {
     self.title = title
     self.isSelected = isSelected
     self.closeAction = closeAction
+    self.detachAction = detachAction
+    self.tearOffAction = tearOffAction
     self.moveAction = moveAction
     self.action = action
   }
@@ -594,13 +742,9 @@ private final class GitDesktopWorkspaceTabDropIndicatorView: NSView {
 ///
 /// English: Divides the full row equally in merged-window order to match
 /// Sourcetree's compact rectangular workspace strip.
-final class GitDesktopWorkspaceTabStripView: NSView, NSDraggingSource {
+final class GitDesktopWorkspaceTabStripView: NSView {
   private(set) var tabButtons: [GitDesktopWorkspaceTabButton] = []
   private var windowIdentifiers: [ObjectIdentifier]?
-  private var moveActions: [((Int) -> Void)?] = []
-  private var draggedTabIndex: Int?
-  private var dropDestinationIndex: Int?
-  private let dragSessionIdentifier = UUID().uuidString
   private let stackView = NSStackView()
   private let dropIndicatorView = GitDesktopWorkspaceTabDropIndicatorView()
 
@@ -610,7 +754,9 @@ final class GitDesktopWorkspaceTabStripView: NSView, NSDraggingSource {
     selectionHandler: @escaping (MainFlutterWindow) -> Void = { window in
       window.makeKeyAndOrderFront(nil)
     },
-    reorderHandler: @escaping (MainFlutterWindow, Int) -> Void = { _, _ in }
+    reorderHandler: @escaping (MainFlutterWindow, Int) -> Void = { _, _ in },
+    detachHandler: @escaping (MainFlutterWindow, NSPoint) -> Void = { _, _ in },
+    tearOffHandler: @escaping (MainFlutterWindow, NSPoint, CGFloat) -> Bool = { _, _, _ in false }
   ) {
     let tabs = windows.map { window in
       GitDesktopWorkspaceTabDefinition(
@@ -624,6 +770,12 @@ final class GitDesktopWorkspaceTabStripView: NSView, NSDraggingSource {
             return
           }
           reorderHandler(window, destinationIndex)
+        },
+        detachAction: { [weak window] point in
+          if let window { detachHandler(window, point) }
+        },
+        tearOffAction: { [weak window] point, grabX in
+          window.map { tearOffHandler($0, point, grabX) } ?? false
         }
       ) { [weak window] in
         guard let window else {
@@ -646,7 +798,6 @@ final class GitDesktopWorkspaceTabStripView: NSView, NSDraggingSource {
       )
     )
     wantsLayer = true
-    registerForDraggedTypes([gitDesktopWorkspaceTabDragType])
 
     stackView.orientation = .horizontal
     stackView.alignment = .height
@@ -666,10 +817,10 @@ final class GitDesktopWorkspaceTabStripView: NSView, NSDraggingSource {
     addSubview(dropIndicatorView)
 
     for (index, tab) in tabs.enumerated() {
-      let dragAction: ((NSEvent) -> Void)? = tab.moveAction == nil
+      let dragAction: ((NSEvent, NSPoint) -> Void)? = tab.moveAction == nil
         ? nil
-        : { [weak self] event in
-          self?.beginDraggingTab(at: index, event: event)
+        : { [weak self] event, grab in
+          self?.trackTabDrag(tab, at: index, event: event, grab: grab)
         }
       let button = GitDesktopWorkspaceTabButton(
         title: tab.title,
@@ -682,7 +833,6 @@ final class GitDesktopWorkspaceTabStripView: NSView, NSDraggingSource {
       }
       button.translatesAutoresizingMaskIntoConstraints = false
       tabButtons.append(button)
-      moveActions.append(tab.moveAction)
       stackView.addArrangedSubview(button)
       button.heightAnchor.constraint(equalTo: stackView.heightAnchor).isActive =
         true
@@ -723,128 +873,97 @@ final class GitDesktopWorkspaceTabStripView: NSView, NSDraggingSource {
     nil
   }
 
-  /// 中文：以当前标签快照开始原生拖动会话，只允许在本标签条内移动。
+  /// Tracks the tab inside the strip for reordering. Once it leaves, the real
+  /// window takes over and follows the pointer; a floating tab image and a
+  /// detach on release remain the fallback when that is unavailable.
   ///
-  /// English: Begins a native drag session with the current tab snapshot and
-  /// permits moves only inside this strip.
-  private func beginDraggingTab(at index: Int, event: NSEvent) {
-    guard tabButtons.indices.contains(index), moveActions[index] != nil else {
-      return
-    }
-    let button = tabButtons[index]
-    guard let representation = button.bitmapImageRepForCachingDisplay(
-      in: button.bounds
-    ) else {
-      return
-    }
-    button.cacheDisplay(in: button.bounds, to: representation)
-    let image = NSImage(size: button.bounds.size)
-    image.addRepresentation(representation)
-
-    let pasteboardItem = NSPasteboardItem()
-    pasteboardItem.setString(
-      dragSessionIdentifier,
-      forType: gitDesktopWorkspaceTabDragType
-    )
-    let draggingItem = NSDraggingItem(pasteboardWriter: pasteboardItem)
-    draggingItem.setDraggingFrame(
-      convert(button.bounds, from: button),
-      contents: image
-    )
-    draggedTabIndex = index
-    beginDraggingSession(with: [draggingItem], event: event, source: self)
-  }
-
-  /// 中文：声明标签拖动只执行移动，不复制工作区窗口。
-  ///
-  /// English: Declares that tab drags move rather than copy workspace windows.
-  func draggingSession(
-    _ session: NSDraggingSession,
-    sourceOperationMaskFor context: NSDraggingContext
-  ) -> NSDragOperation {
-    .move
-  }
-
-  /// 中文：拖动结束后清除暂存索引和插入位置提示。
-  ///
-  /// English: Clears the pending indices and insertion indicator when a drag
-  /// session ends.
-  func draggingSession(
-    _ session: NSDraggingSession,
-    endedAt screenPoint: NSPoint,
-    operation: NSDragOperation
+  /// 中文：在标签栏内跟踪排序；离开标签栏后交给真实窗口跟随指针。无法实时拆窗时
+  /// （例如全屏）退回标签浮影并在松手时拆窗。Esc 或源窗口失效时取消。
+  private func trackTabDrag(
+    _ tab: GitDesktopWorkspaceTabDefinition, at index: Int, event: NSEvent, grab: NSPoint
   ) {
-    clearDropState(clearSource: true)
-  }
-
-  /// 中文：拖动进入标签条时验证来源并计算插入位置。
-  /// English: Validates the source and calculates an insertion position when
-  /// a tab drag enters this strip.
-  override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
-    updateDropDestination(sender)
-  }
-
-  /// 中文：拖动在标签条内移动时更新插入提示。
-  /// English: Updates the insertion marker while the drag moves inside this
-  /// strip.
-  override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
-    updateDropDestination(sender)
-  }
-
-  /// 中文：拖动离开标签条时隐藏插入提示，但保留来源用于可能的重新进入。
-  /// English: Hides the insertion marker when a drag leaves this strip while
-  /// retaining its source for a possible re-entry.
-  override func draggingExited(_ sender: NSDraggingInfo?) {
-    clearDropState(clearSource: false)
-  }
-
-  /// 中文：仅当来源和目标索引均有效且确实改变顺序时接受拖动。
-  /// English: Accepts a drag only when source and destination are valid and
-  /// would change the order.
-  override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
-    updateDropDestination(sender) == .move &&
-      dropDestinationIndex != draggedTabIndex
-  }
-
-  /// 中文：提交一次有效排序并将新索引交给窗口协调器持久化。
-  /// English: Commits one valid reorder and delegates its new index to the
-  /// window coordinator for persistence.
-  override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
-    guard updateDropDestination(sender) == .move,
-          let sourceIndex = draggedTabIndex,
-          let destinationIndex = dropDestinationIndex,
-          sourceIndex != destinationIndex,
-          moveActions.indices.contains(sourceIndex),
-          let moveAction = moveActions[sourceIndex] else {
-      clearDropState(clearSource: false)
-      return false
+    guard let source = window else { return }
+    let button = tabButtons[index]
+    let grabX = button.convert(grab, to: nil).x
+    let preview = NSPanel(
+      contentRect: button.bounds, styleMask: [.borderless, .nonactivatingPanel],
+      backing: .buffered, defer: true
+    )
+    preview.ignoresMouseEvents = true
+    preview.isExcludedFromWindowsMenu = true
+    preview.level = .popUpMenu
+    preview.alphaValue = 0.8
+    if let bitmap = button.bitmapImageRepForCachingDisplay(in: button.bounds) {
+      button.cacheDisplay(in: button.bounds, to: bitmap)
+      let image = NSImage(size: button.bounds.size)
+      image.addRepresentation(bitmap)
+      preview.contentView = NSImageView(image: image)
     }
-    clearDropState(clearSource: false)
-    moveAction(destinationIndex)
-    return true
+    defer {
+      preview.orderOut(nil)
+      dropIndicatorView.isHidden = true
+    }
+
+    let stripTop = source.convertPoint(
+      toScreen: convert(NSPoint(x: 0, y: bounds.maxY), to: nil)
+    ).y
+    var wasActive = NSApp.isActive
+    var pending: NSEvent? = event
+    while true {
+      let next = pending ?? source.nextEvent(
+        matching: [.leftMouseDragged, .leftMouseUp, .keyDown],
+        until: Date(timeIntervalSinceNow: 0.2), inMode: .eventTracking, dequeue: true
+      )
+      pending = nil
+      guard window === source, source.isVisible, !isHiddenOrHasHiddenAncestor,
+            source.attachedSheet == nil, !wasActive || NSApp.isActive else { return }
+      wasActive = NSApp.isActive
+      guard let current = next else { continue }
+      if current.type == .keyDown {
+        if current.keyCode == 53 { return }
+      } else {
+        let screenPoint = current.window?.convertPoint(toScreen: current.locationInWindow)
+          ?? current.locationInWindow
+        let point = convert(source.convertPoint(fromScreen: screenPoint), from: nil)
+        // The title bar above the strip still belongs to this group.
+        let leftStrip = !bounds.insetBy(dx: -8, dy: -8).contains(point)
+          && !(source.frame.contains(screenPoint) && screenPoint.y > stripTop)
+        if current.type == .leftMouseUp {
+          if bounds.contains(point) {
+            if let destination = destinationIndex(at: point.x, from: index),
+               destination != index {
+              tab.moveAction?(destination)
+            }
+          } else if leftStrip {
+            tab.detachAction?(screenPoint)
+          }
+          return
+        }
+
+        if leftStrip, let tearOff = tab.tearOffAction {
+          preview.orderOut(nil)
+          dropIndicatorView.isHidden = true
+          if tearOff(screenPoint, grabX) { return }
+        }
+        preview.setFrameOrigin(NSPoint(x: screenPoint.x - grab.x, y: screenPoint.y - grab.y))
+        if !preview.isVisible { preview.orderFront(nil) }
+        if bounds.contains(point), let destination = destinationIndex(at: point.x, from: index) {
+          showDropIndicator(from: index, to: destination)
+        } else {
+          dropIndicatorView.isHidden = true
+        }
+      }
+    }
   }
 
-  /// 中文：验证拖动来源并更新最终目标索引和可见插入线。
-  ///
-  /// English: Validates the drag source and updates the final destination index
-  /// and visible insertion marker.
-  private func updateDropDestination(
-    _ sender: NSDraggingInfo
-  ) -> NSDragOperation {
-    guard sender.draggingPasteboard.string(
-      forType: gitDesktopWorkspaceTabDragType
-    ) == dragSessionIdentifier,
-      let sourceIndex = draggedTabIndex,
-      let destinationIndex = gitDesktopWorkspaceTabDropIndex(
-        locationX: convert(sender.draggingLocation, from: nil).x,
-        stripWidth: bounds.width,
-        tabCount: tabButtons.count,
-        sourceIndex: sourceIndex
-      ) else {
-      clearDropState(clearSource: false)
-      return []
-    }
-    dropDestinationIndex = destinationIndex
+  private func destinationIndex(at x: CGFloat, from sourceIndex: Int) -> Int? {
+    gitDesktopWorkspaceTabDropIndex(
+      locationX: x, stripWidth: bounds.width, tabCount: tabButtons.count,
+      sourceIndex: sourceIndex
+    )
+  }
+
+  private func showDropIndicator(from sourceIndex: Int, to destinationIndex: Int) {
     let segmentWidth = bounds.width / CGFloat(tabButtons.count)
     if destinationIndex == sourceIndex {
       dropIndicatorView.isHidden = true
@@ -860,18 +979,6 @@ final class GitDesktopWorkspaceTabStripView: NSView, NSDraggingSource {
       )
       dropIndicatorView.isHidden = false
     }
-    return .move
-  }
-
-  /// 中文：清理插入提示；会话真正结束时同时丢弃来源索引。
-  /// English: Clears the insertion marker, dropping the source index only
-  /// when the drag session has actually ended.
-  private func clearDropState(clearSource: Bool) {
-    if clearSource {
-      draggedTabIndex = nil
-    }
-    dropDestinationIndex = nil
-    dropIndicatorView.isHidden = true
   }
 
   override func draw(_ dirtyRect: NSRect) {
@@ -1247,10 +1354,8 @@ class MainFlutterWindow: NSWindow {
     tabbingIdentifier = role == .workspace
       ? gitDesktopWorkspaceTabbingIdentifier
       : ""
-    // Workspaces remain separate until the user explicitly chooses the Window
-    // menu action. The coordinator enables tabbing only for that merge.
-    // 工作区在用户从“窗口”菜单明确合并前始终彼此独立；仅协调器可为该合并启用
-    // 原生标签能力，避免系统自动合并不同 Flutter Engine。
+    // 菜单与标题栏拖放均使用自绘标签组。
+    // Both menu and drag merges use the custom workspace strip.
     tabbingMode = .disallowed
     directoryDropContainer?.acceptsDirectoryDrops =
       role == .repositoryLibrary
@@ -1267,7 +1372,9 @@ class MainFlutterWindow: NSWindow {
     selectionHandler: @escaping (MainFlutterWindow) -> Void = { window in
       window.makeKeyAndOrderFront(nil)
     },
-    reorderHandler: @escaping (MainFlutterWindow, Int) -> Void = { _, _ in }
+    reorderHandler: @escaping (MainFlutterWindow, Int) -> Void = { _, _ in },
+    detachHandler: @escaping (MainFlutterWindow, NSPoint) -> Void = { _, _ in },
+    tearOffHandler: @escaping (MainFlutterWindow, NSPoint, CGFloat) -> Bool = { _, _, _ in false }
   ) {
     guard role == .workspace, windows.count > 1 else {
       removeWorkspaceTabStrip()
@@ -1296,7 +1403,9 @@ class MainFlutterWindow: NSWindow {
       windows: windows,
       selectedWindow: selectedWindow,
       selectionHandler: selectionHandler,
-      reorderHandler: reorderHandler
+      reorderHandler: reorderHandler,
+      detachHandler: detachHandler,
+      tearOffHandler: tearOffHandler
     )
     workspaceTabStripView = tabStripView
     directoryDropContainer?.workspaceTabStripView = tabStripView
@@ -1329,6 +1438,17 @@ class MainFlutterWindow: NSWindow {
     directoryDropContainer = container
     container.workspaceTabStripView = workspaceTabStripView
     contentViewController = container
+  }
+
+  /// Also forward window-relative title-bar events when AppKit delivers the
+  /// drag directly (for example via accessibility), rather than Window Server.
+  override func sendEvent(_ event: NSEvent) {
+    switch event.type {
+    case .leftMouseDown, .leftMouseDragged, .leftMouseUp, .keyDown:
+      (delegate as? WorkspaceFlutterWindowController)?.handleMergeDragEvent(event, in: self)
+    default: break
+    }
+    super.sendEvent(event)
   }
 
   override func performKeyEquivalent(with event: NSEvent) -> Bool {

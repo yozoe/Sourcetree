@@ -105,6 +105,7 @@ final class _CommitGraphCache {
   List<GitCommit>? _commits;
   String? _headId;
   bool? _isDetachedHead;
+  bool? _hasWorkspaceNode;
   List<CommitGraphViewData>? _graph;
 
   /// Returns graph rows for one immutable history page and HEAD position.
@@ -115,12 +116,14 @@ final class _CommitGraphCache {
     required List<GitCommit> commits,
     required String? headId,
     required bool isDetachedHead,
+    required bool hasWorkspaceNode,
   }) {
     final cached = _graph;
     if (cached != null &&
         identical(_commits, commits) &&
         _headId == headId &&
-        _isDetachedHead == isDetachedHead) {
+        _isDetachedHead == isDetachedHead &&
+        _hasWorkspaceNode == hasWorkspaceNode) {
       return cached;
     }
 
@@ -132,11 +135,13 @@ final class _CommitGraphCache {
         ],
         headId: headId,
         isDetachedHead: isDetachedHead,
+        hasWorkspaceNode: hasWorkspaceNode,
       ),
     );
     _commits = commits;
     _headId = headId;
     _isDetachedHead = isDetachedHead;
+    _hasWorkspaceNode = hasWorkspaceNode;
     _graph = graph;
     return graph;
   }
@@ -480,6 +485,11 @@ RepositoryViewData? _mapRepository(RepositorySessionState state) {
             primaryLocalBranch: branch.isDetached
                 ? selectDetachedPushBranch(state)?.name
                 : branch.head,
+            graphColorIndex: _graphColorIndexFor(
+              state,
+              branch,
+              selectedCommit.objectId,
+            ),
             changedFiles: state.commitChanges.length,
             additions: state.commitAdditions,
             deletions: state.commitDeletions,
@@ -599,6 +609,35 @@ RepositoryOperationState _operationState(
   RepositoryOperationOutcome.uncertain => RepositoryOperationState.uncertain,
 };
 
+/// 中文：返回完整已加载历史的提交图，不受搜索过滤影响；输入未变时复用缓存。
+/// English: Returns the graph of the full loaded history, regardless of search
+/// filtering, reusing the cache while its inputs are unchanged.
+List<CommitGraphViewData> _resolveCommitGraph(
+  RepositorySessionState state,
+  GitBranchStatus branch,
+) => _commitGraphCache.resolve(
+  commits: state.commits,
+  headId: branch.objectId,
+  isDetachedHead: branch.isDetached,
+  hasWorkspaceNode: !(state.status?.isClean ?? true),
+);
+
+/// 中文：返回提交在历史图中的颜色索引；未加载该提交时返回空。
+/// English: Returns a commit's history-graph color index, or null when the
+/// commit is not loaded.
+int? _graphColorIndexFor(
+  RepositorySessionState state,
+  GitBranchStatus branch,
+  String objectId,
+) {
+  final index = state.commits.indexWhere(
+    (commit) => commit.objectId == objectId,
+  );
+  return index < 0
+      ? null
+      : _resolveCommitGraph(state, branch)[index].colorIndex;
+}
+
 /// 中文：将数据映射为目标表示。
 /// English: Maps data to the target representation.
 List<CommitViewData> _mapCommits(
@@ -607,11 +646,7 @@ List<CommitViewData> _mapCommits(
   _CommitReferenceIndex references,
 ) {
   final query = state.searchQuery.trim().toLowerCase();
-  final graph = _commitGraphCache.resolve(
-    commits: state.commits,
-    headId: branch.objectId,
-    isDetachedHead: branch.isDetached,
-  );
+  final graph = _resolveCommitGraph(state, branch);
   return [
     for (var index = 0; index < state.commits.length; index++)
       if (_matches(state.commits[index], query))

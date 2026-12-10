@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 export 'design_icons.dart';
+export 'design_sizes.dart';
 
 // GENERATED from the Git Desktop design system tokens (tokens.json).
 // 由 Git Desktop 设计规范 tokens.json 生成；修改值时请同步更新设计规范页面。
@@ -112,7 +113,7 @@ final class GitDesktopColors extends ThemeExtension<GitDesktopColors> {
   /// Secondary text: authors, dates, paths' parent folders, section labels.
   final Color textMuted;
 
-  /// Disabled labels, placeholders and line numbers only. Not for readable copy (below 4.5:1).
+  /// Disabled labels, placeholders and line numbers only. Readable on panel and raised surfaces.
   final Color textSubtle;
 
   /// The one accent: primary button fill, focus, current branch dot, progress.
@@ -261,14 +262,14 @@ final class GitDesktopColors extends ThemeExtension<GitDesktopColors> {
     borderStrong: Color(0xFF8A93A2),
     text: Color(0xFF161A22),
     textMuted: Color(0xFF535C6B),
-    textSubtle: Color(0xFF8A93A2),
+    textSubtle: Color(0xFF596373),
     accent: Color(0xFF0B7A93),
     accentHover: Color(0xFF096A80),
     accentPressed: Color(0xFF085A6C),
     textOnAccent: Color(0xFFFFFFFF),
     accentText: Color(0xFF0A6F86),
     accentSoft: Color(0xFFDDF3F8),
-    accentRing: Color(0x660B7A93),
+    accentRing: Color(0xFF0B7A93),
     success: Color(0xFF18794E),
     successSoft: Color(0xFFE3F4EA),
     warning: Color(0xFF955400),
@@ -277,9 +278,9 @@ final class GitDesktopColors extends ThemeExtension<GitDesktopColors> {
     dangerHover: Color(0xFFA82830),
     textOnDanger: Color(0xFFFFFFFF),
     dangerSoft: Color(0xFFFCE8E9),
-    gitAdded: Color(0xFF18794E),
+    gitAdded: Color(0xFF157249),
     gitModified: Color(0xFF955400),
-    gitDeleted: Color(0xFFC2313A),
+    gitDeleted: Color(0xFFB72C35),
     gitRenamed: Color(0xFF7444CC),
     gitConflict: Color(0xFFB8296F),
     gitUntracked: Color(0xFF5E6878),
@@ -322,14 +323,14 @@ final class GitDesktopColors extends ThemeExtension<GitDesktopColors> {
     borderStrong: Color(0xFF647083),
     text: Color(0xFFE7EAF0),
     textMuted: Color(0xFF9BA4B3),
-    textSubtle: Color(0xFF677183),
+    textSubtle: Color(0xFF9AA5B6),
     accent: Color(0xFF2CC4E0),
     accentHover: Color(0xFF4FD3EA),
     accentPressed: Color(0xFF1AA9C4),
     textOnAccent: Color(0xFF04222A),
     accentText: Color(0xFF4FD1EA),
     accentSoft: Color(0xFF133A45),
-    accentRing: Color(0x662CC4E0),
+    accentRing: Color(0xFF2CC4E0),
     success: Color(0xFF4CC38A),
     successSoft: Color(0xFF15301F),
     warning: Color(0xFFF0B24A),
@@ -340,7 +341,7 @@ final class GitDesktopColors extends ThemeExtension<GitDesktopColors> {
     dangerSoft: Color(0xFF3B1B1F),
     gitAdded: Color(0xFF4CC38A),
     gitModified: Color(0xFFF0B24A),
-    gitDeleted: Color(0xFFF06B74),
+    gitDeleted: Color(0xFFFA818A),
     gitRenamed: Color(0xFFB494FF),
     gitConflict: Color(0xFFF27BB8),
     gitUntracked: Color(0xFF8E98A8),
@@ -625,38 +626,4 @@ abstract final class GitDesktopRadius {
 
   /// Ahead/behind counters, progress bars, commit nodes.
   static const double full = 999;
-}
-
-/// 中文：行高、控件、图标与提交图尺寸 token（逻辑像素）。
-/// English: Row, control, icon and graph size tokens, in logical pixels.
-abstract final class GitDesktopSize {
-  /// History (graph) row height at 1.0 text scale.
-  static const double rowHistory = 24;
-
-  /// File list and sidebar row height.
-  static const double rowList = 26;
-
-  /// Compact buttons inside panes (Stage, Discard).
-  static const double controlSm = 22;
-
-  /// Default button and input height.
-  static const double controlMd = 28;
-
-  /// Git action bar button: 18px icon above a button label.
-  static const double toolbarButton = 48;
-
-  /// Icons inside rows and badges.
-  static const double iconSm = 14;
-
-  /// Icons in buttons and menus.
-  static const double iconMd = 16;
-
-  /// Toolbar action icons.
-  static const double iconLg = 18;
-
-  /// Horizontal pitch between graph lanes.
-  static const double laneWidth = 14;
-
-  /// Commit node diameter; merge commits use a 2px ring of the same size.
-  static const double nodeSize = 9;
 }

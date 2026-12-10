@@ -185,6 +185,58 @@ void main() {
     );
   });
 
+  test('includes remote-tracking branches in the history scope', () async {
+    await File(
+      '${temporaryDirectory.path}${Platform.pathSeparator}base.md',
+    ).writeAsString('base\n');
+    await _git(temporaryDirectory.path, ['add', '--all']);
+    await _git(temporaryDirectory.path, ['commit', '--quiet', '-m', 'base']);
+    final primaryBranch = (await _git(temporaryDirectory.path, [
+      'branch',
+      '--show-current',
+    ])).stdout.toString().trim();
+    await _git(temporaryDirectory.path, ['switch', '--quiet', '-c', 'remote']);
+    await File(
+      '${temporaryDirectory.path}${Platform.pathSeparator}remote.md',
+    ).writeAsString('remote\n');
+    await _git(temporaryDirectory.path, ['add', '--all']);
+    await _git(temporaryDirectory.path, [
+      'commit',
+      '--quiet',
+      '-m',
+      'remote only',
+    ]);
+    await _git(temporaryDirectory.path, [
+      'update-ref',
+      'refs/remotes/origin/remote',
+      'HEAD',
+    ]);
+    await _git(temporaryDirectory.path, ['switch', '--quiet', primaryBranch]);
+    await _git(temporaryDirectory.path, ['branch', '--quiet', '-D', 'remote']);
+    final remoteTip = (await _git(temporaryDirectory.path, [
+      'rev-parse',
+      'refs/remotes/origin/remote',
+    ])).stdout.toString().trim();
+
+    final repository = (await inspector.inspect(temporaryDirectory.path))!;
+    final snapshot = await reader.readHistoryRevisionSnapshot(repository);
+    expect(snapshot, contains(remoteTip));
+
+    final pinned = await reader.readRecentHistory(
+      repository,
+      revisionSnapshot: snapshot,
+    );
+    final unpinned = await reader.readRecentHistory(repository);
+    for (final history in [pinned, unpinned]) {
+      expect(history.map((commit) => commit.subject), ['remote only', 'base']);
+    }
+    final fileHistory = await reader.readFileHistory(
+      repository,
+      path: 'remote.md',
+    );
+    expect(fileHistory.single.commit.subject, 'remote only');
+  });
+
   test('reads a file history from every loaded local branch', () async {
     await File(
       '${temporaryDirectory.path}${Platform.pathSeparator}base.md',

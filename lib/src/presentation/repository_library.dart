@@ -133,7 +133,7 @@ class _RepositoryLibraryPageState extends State<RepositoryLibraryPage> {
                     vertical: 8,
                   ),
                   decoration: BoxDecoration(
-                    color: colors.surfaceContainerLow,
+                    color: GitDesktopColors.of(context).bgToolbar,
                     border: Border(
                       bottom: BorderSide(color: colors.outlineVariant),
                     ),
@@ -176,28 +176,30 @@ class _RepositoryLibraryPageState extends State<RepositoryLibraryPage> {
                             ),
                           ),
                         ),
-                      const SizedBox(width: 10),
-                      Tooltip(
-                        message: '打开本地仓库',
-                        child: IconButton(
-                          onPressed: widget.onOpenRepository,
-                          icon: const Icon(GitDesktopIcons.folderOpen),
+                      if (widget.repositories.isNotEmpty) ...[
+                        const SizedBox(width: 10),
+                        Tooltip(
+                          message: '打开本地仓库',
+                          child: IconButton(
+                            onPressed: widget.onOpenRepository,
+                            icon: const Icon(GitDesktopIcons.folderOpen),
+                          ),
                         ),
-                      ),
-                      Tooltip(
-                        message: '克隆远端仓库',
-                        child: IconButton(
-                          onPressed: widget.onCloneRepository,
-                          icon: const Icon(GitDesktopIcons.folderClone),
+                        Tooltip(
+                          message: '克隆远端仓库',
+                          child: IconButton(
+                            onPressed: widget.onCloneRepository,
+                            icon: const Icon(GitDesktopIcons.folderClone),
+                          ),
                         ),
-                      ),
-                      Tooltip(
-                        message: '初始化新仓库',
-                        child: IconButton(
-                          onPressed: widget.onInitializeRepository,
-                          icon: const Icon(GitDesktopIcons.folderAdd),
+                        Tooltip(
+                          message: '初始化新仓库',
+                          child: IconButton(
+                            onPressed: widget.onInitializeRepository,
+                            icon: const Icon(GitDesktopIcons.folderAdd),
+                          ),
                         ),
-                      ),
+                      ],
                       if (widget.trailing != null) ...[
                         const SizedBox(width: 4),
                         widget.trailing!,
@@ -431,7 +433,7 @@ class _RepositoryLibraryGroupHeader extends StatelessWidget {
           Text(
             title,
             style: theme.textTheme.labelLarge?.copyWith(
-              fontWeight: FontWeight.w700,
+              fontWeight: FontWeight.w600,
             ),
           ),
           const SizedBox(width: 7),
@@ -509,7 +511,11 @@ class _RepositoryLibraryTileState extends State<_RepositoryLibraryTile> {
         key: ValueKey<String>(
           'repository-library-tile:${widget.repository.path}',
         ),
-        color: widget.selected ? colors.secondaryContainer : Colors.transparent,
+        color: widget.selected
+            ? (_focused
+                  ? GitDesktopColors.of(context).bgSelected
+                  : GitDesktopColors.of(context).bgSelectedMuted)
+            : Colors.transparent,
         borderRadius: BorderRadius.circular(GitDesktopRadius.sm),
         child: Listener(
           onPointerDown: (_) => _focusNode.requestFocus(),
@@ -535,7 +541,10 @@ class _RepositoryLibraryTileState extends State<_RepositoryLibraryTile> {
                   ),
                   decoration: _focused
                       ? BoxDecoration(
-                          border: Border.all(color: colors.primary, width: 2),
+                          border: Border.all(
+                            color: GitDesktopColors.of(context).accentRing,
+                            width: 2,
+                          ),
                           borderRadius: BorderRadius.circular(
                             GitDesktopRadius.sm,
                           ),
@@ -604,7 +613,7 @@ class _RepositoryLibraryTileState extends State<_RepositoryLibraryTile> {
                             '当前',
                             style: theme.textTheme.labelSmall?.copyWith(
                               color: colors.onPrimary,
-                              fontWeight: FontWeight.w700,
+                              fontWeight: FontWeight.w600,
                             ),
                           ),
                         ),
@@ -669,7 +678,7 @@ class _RepositoryLibraryBranchStatus extends StatelessWidget {
                   '${repository.changedFileCount}',
                   style: Theme.of(context).textTheme.labelSmall?.copyWith(
                     color: foregroundColor,
-                    fontWeight: FontWeight.w700,
+                    fontWeight: FontWeight.w600,
                   ),
                 ),
               ),
@@ -783,10 +792,10 @@ class _RepositoryLibraryIconState extends State<_RepositoryLibraryIcon> {
     );
     final Color backgroundColor = widget.selected
         ? colors.primary
-        : colors.primaryContainer;
+        : GitDesktopColors.of(context).bgSidebar;
     final Color foregroundColor = widget.selected
         ? colors.onPrimary
-        : colors.onPrimaryContainer;
+        : colors.onSurfaceVariant;
 
     Widget fallbackIcon() =>
         Icon(GitDesktopIcons.repository, size: 20, color: foregroundColor);
@@ -883,72 +892,190 @@ class _RepositoryLibraryEmptyState extends StatelessWidget {
   final VoidCallback? onCloneRepository;
   final VoidCallback? onInitializeRepository;
 
-  /// 中文：构建当前组件的界面。
-  /// English: Builds the current component UI.
+  /// 中文：显示首页的仓库入口或筛选无结果提示，窄窗与大字号下纵向排列。
+  /// English: Lays out library actions or an empty search result, stacking actions when space is limited.
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
-    final ColorScheme colors = theme.colorScheme;
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 460),
-        child: Padding(
-          padding: const EdgeInsets.all(28),
+    final theme = Theme.of(context);
+    final colors = GitDesktopColors.of(context);
+    if (hasQuery) {
+      return Center(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(GitDesktopSpace.s24),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Icon(
-                hasQuery
-                    ? GitDesktopIcons.searchEmpty
-                    : GitDesktopIcons.repository,
-                size: 42,
-                color: colors.onSurfaceVariant,
-              ),
-              const SizedBox(height: 14),
+              Icon(GitDesktopIcons.searchEmpty, color: colors.textMuted),
+              const SizedBox(height: GitDesktopSpace.s12),
+              Text('没有匹配的仓库', style: theme.textTheme.displaySmall),
+              const SizedBox(height: GitDesktopSpace.s8),
               Text(
-                hasQuery ? '没有匹配的仓库' : '打开一个 Git 仓库',
-                textAlign: TextAlign.center,
-                style: theme.textTheme.titleLarge?.copyWith(
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: 7),
-              Text(
-                hasQuery ? '请尝试使用仓库名或路径的一部分进行筛选。' : '已打开的仓库会按所在目录显示在这里。',
-                textAlign: TextAlign.center,
+                '请尝试使用仓库名或路径的一部分进行筛选。',
                 style: theme.textTheme.bodyMedium?.copyWith(
-                  color: colors.onSurfaceVariant,
-                  height: 1.4,
+                  color: colors.textMuted,
                 ),
               ),
-              if (!hasQuery) ...[
-                const SizedBox(height: 20),
-                Wrap(
-                  alignment: WrapAlignment.center,
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    FilledButton.icon(
-                      onPressed: onOpenRepository,
-                      icon: const Icon(GitDesktopIcons.folderOpen),
-                      label: const Text('打开仓库'),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: onCloneRepository,
-                      icon: const Icon(GitDesktopIcons.folderClone),
-                      label: const Text('克隆仓库'),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: onInitializeRepository,
-                      icon: const Icon(GitDesktopIcons.folderAdd),
-                      label: const Text('初始化仓库'),
-                    ),
-                  ],
-                ),
-              ],
             ],
           ),
         ),
+      );
+    }
+    final open = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(
+          GitDesktopIcons.folderOpen,
+          size: GitDesktopSpace.s32,
+          color: colors.textMuted,
+        ),
+        const SizedBox(height: GitDesktopSpace.s16),
+        Text('打开一个 Git 仓库', style: theme.textTheme.displaySmall),
+        const SizedBox(height: GitDesktopSpace.s8),
+        Text(
+          '选择本机已有的仓库，或将仓库文件夹拖到此窗口。',
+          style: theme.textTheme.bodyMedium?.copyWith(color: colors.textMuted),
+        ),
+        const SizedBox(height: GitDesktopSpace.s24),
+        FilledButton.icon(
+          onPressed: onOpenRepository,
+          icon: const Icon(
+            GitDesktopIcons.folderOpen,
+            size: GitDesktopSize.iconMd,
+          ),
+          label: const Text('打开仓库'),
+        ),
+      ],
+    );
+    final alternatives = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _LibraryStartAction(
+          icon: GitDesktopIcons.folderClone,
+          label: '克隆仓库',
+          detail: '从远端地址下载到本机',
+          onPressed: onCloneRepository,
+        ),
+        const Divider(),
+        _LibraryStartAction(
+          icon: GitDesktopIcons.folderAdd,
+          label: '初始化仓库',
+          detail: '在本地目录中创建 Git 仓库',
+          onPressed: onInitializeRepository,
+        ),
+      ],
+    );
+    const padding = EdgeInsets.all(GitDesktopSpace.s24);
+    return Center(
+      child: SingleChildScrollView(
+        padding: padding,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 720),
+          child: Container(
+            decoration: BoxDecoration(
+              color: colors.bgPanel,
+              border: Border.all(color: colors.border),
+              borderRadius: BorderRadius.circular(GitDesktopRadius.md),
+            ),
+            child: LayoutBuilder(
+              builder: (context, bounds) {
+                final stacked =
+                    bounds.maxWidth <
+                    560 * MediaQuery.textScalerOf(context).scale(13) / 13;
+                final secondary = Padding(
+                  padding: const EdgeInsets.all(GitDesktopSpace.s16),
+                  child: alternatives,
+                );
+                if (stacked) {
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Padding(padding: padding, child: open),
+                      const Divider(),
+                      secondary,
+                    ],
+                  );
+                }
+                return IntrinsicHeight(
+                  child: Row(
+                    children: [
+                      Expanded(
+                        flex: 5,
+                        child: Padding(padding: padding, child: open),
+                      ),
+                      const VerticalDivider(width: 1),
+                      Expanded(flex: 4, child: secondary),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LibraryStartAction extends StatelessWidget {
+  const _LibraryStartAction({
+    required this.icon,
+    required this.label,
+    required this.detail,
+    this.onPressed,
+  });
+
+  final IconData icon;
+  final String label;
+  final String detail;
+  final VoidCallback? onPressed;
+
+  /// 中文：显示带用途说明的仓库操作，通过传入的回调处理点击或键盘激活。
+  /// English: Displays an explained repository action and delegates activation to its callback.
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = GitDesktopColors.of(context);
+    return TextButton(
+      onPressed: onPressed,
+      style: TextButton.styleFrom(
+        foregroundColor: colors.text,
+        alignment: Alignment.centerLeft,
+        padding: const EdgeInsets.symmetric(
+          horizontal: GitDesktopSpace.s12,
+          vertical: GitDesktopSpace.s16,
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, size: GitDesktopSize.iconLg),
+          const SizedBox(width: GitDesktopSpace.s12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  label,
+                  style: theme.textTheme.titleSmall?.copyWith(
+                    color: onPressed == null ? colors.textSubtle : colors.text,
+                  ),
+                ),
+                const SizedBox(height: GitDesktopSpace.s4),
+                Text(
+                  detail,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: onPressed == null
+                        ? colors.textSubtle
+                        : colors.textMuted,
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: GitDesktopSpace.s4),
+          const Icon(GitDesktopIcons.chevronRight, size: GitDesktopSize.iconMd),
+        ],
       ),
     );
   }

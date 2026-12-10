@@ -850,6 +850,12 @@ final class WorkspaceFlutterWindowController: NSWindowController,
   private let quickLookDataSource = GitDesktopQuickLookDataSource()
   private let historicalFileStore = GitDesktopHistoricalFileStore()
   private let moveSave = GitDesktopWindowMoveSave()
+  private var titleBarPressPoint: NSPoint?
+  private var didDragTitleBar = false
+  private var mergeDragTimer: Timer?
+  private var mergeDragEscapeMonitor: Any?
+  private var mergeDragHint: NSTextField?
+  private(set) var mergePreview: GitDesktopWindowMergePreview?
   private var didShutDownEngine = false
   private var isPreparingForShutdown = false
   private var isPreparedForShutdown = false
@@ -1087,6 +1093,7 @@ final class WorkspaceFlutterWindowController: NSWindowController,
   }
 
   deinit {
+    endMergeDrag()
     shutDownEngine()
   }
 
@@ -1142,6 +1149,137 @@ final class WorkspaceFlutterWindowController: NSWindowController,
     )
   }
 
+  /// Handle a complete event stream when available. Event locations also work
+  /// with pointing devices that do not update the global hardware cursor.
+  func handleMergeDragEvent(_ event: NSEvent, in source: MainFlutterWindow) {
+    let point = source.convertPoint(toScreen: event.locationInWindow)
+    switch event.type {
+    case .leftMouseDown:
+      endMergeDrag()
+      guard event.clickCount == 1, canParticipateInDragMerge,
+            point.y >= source.contentRect(forFrameRect: source.frame).maxY else { return }
+      for kind: NSWindow.ButtonType in [.closeButton, .miniaturizeButton, .zoomButton] {
+        if let button = source.standardWindowButton(kind),
+           button.bounds.contains(button.convert(event.locationInWindow, from: nil)) { return }
+      }
+      titleBarPressPoint = point
+    case .leftMouseDragged:
+      guard let start = titleBarPressPoint, canParticipateInDragMerge else { return }
+      guard hypot(point.x - start.x, point.y - start.y) >= 4 else { return }
+      didDragTitleBar = true
+      showMergeDragHint(target: coordinator?.dragMergeTarget(below: source, at: point), at: point)
+    case .leftMouseUp:
+      let didDrag = didDragTitleBar
+      // Window Server can send an up without delivering intervening dragged
+      // events. In that case its native move tracker still owns completion.
+      if !didDrag && mergeDragTimer != nil { return }
+      endMergeDrag()
+      if didDrag, let target = coordinator?.dragMergeTarget(below: source, at: point) {
+        coordinator?.mergeDroppedWorkspace(source, onto: target, at: point)
+      }
+    case .keyDown where event.keyCode == 53: endMergeDrag()
+    default: break
+    }
+  }
+
+  /// Track only a native user move. Window Server can consume mouse-up, so
+  /// sample the button in common run-loop modes until the gesture ends.
+  /// 中文：仅跟踪用户移动窗口的手势，兼容窗口服务器截获松键事件。
+  func windowWillMove(_ notification: Notification) {
+    guard mergeDragTimer == nil, NSEvent.pressedMouseButtons & 1 != 0,
+          canParticipateInDragMerge, let source = window as? MainFlutterWindow else { return }
+    let start = source.frame.origin
+    let timer = Timer(timeInterval: 1.0 / 30, repeats: true) { [weak self, weak source] _ in
+      guard let self, let source, let coordinator = self.coordinator,
+            NSApp.isActive, self.canParticipateInDragMerge else {
+        self?.endMergeDrag()
+        return
+      }
+      let point = NSEvent.mouseLocation
+      let moved = hypot(source.frame.minX - start.x, source.frame.minY - start.y) >= 4
+      let target = moved ? coordinator.dragMergeTarget(below: source, at: point) : nil
+      if NSEvent.pressedMouseButtons & 1 == 0 {
+        self.endMergeDrag()
+        if let target {
+          coordinator.mergeDroppedWorkspace(source, onto: target, at: point)
+        }
+      } else {
+        self.showMergeDragHint(target: target, at: point)
+      }
+    }
+    mergeDragTimer = timer
+    RunLoop.main.add(timer, forMode: .common)
+    mergeDragEscapeMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+      if event.keyCode == 53 { self?.endMergeDrag() }
+      return event
+    }
+  }
+
+  fileprivate var canParticipateInDragMerge: Bool {
+    guard let window else { return false }
+    return hasVerifiedRepository && !isPreparingForShutdown && !isPreparedForShutdown &&
+      !didShutDownEngine && window.isVisible && !window.isMiniaturized &&
+      !window.inLiveResize && !window.styleMask.contains(.fullScreen) && window.attachedSheet == nil
+  }
+
+  func showMergeDragHint(target: MainFlutterWindow?, at point: NSPoint) {
+    guard let target, let source = window as? MainFlutterWindow, let content = source.contentView,
+          let placement = coordinator?.mergePlacement(source, onto: target, at: point) else {
+      mergePreview?.retract()
+      mergeDragHint?.removeFromSuperview()
+      mergeDragHint = nil
+      return
+    }
+    let existing = placement.existing.map(\.title)
+    let incoming = placement.incoming.map(\.title)
+    let active = placement.incoming.firstIndex(of: source) ?? 0
+    if mergePreview?.destination !== target || mergePreview?.existingTitles != existing ||
+        mergePreview?.incomingTitles != incoming || mergePreview?.activeIncomingIndex != active {
+      mergePreview?.orderOut(nil)
+      mergePreview = GitDesktopWindowMergePreview(
+        target: target, existing: existing, incoming: incoming, active: active
+      )
+    }
+    mergePreview?.showInsertion(at: placement.index)
+    let text = "松开以合并到「\(target.title)」"
+    if let mergeDragHint {
+      mergeDragHint.stringValue = text
+      return
+    }
+    let hint = NSTextField(labelWithString: text)
+    hint.font = .boldSystemFont(ofSize: NSFont.systemFontSize)
+    hint.drawsBackground = true
+    hint.backgroundColor = .selectedContentBackgroundColor
+    hint.textColor = .selectedMenuItemTextColor
+    hint.alignment = .center
+    hint.lineBreakMode = .byTruncatingMiddle
+    hint.translatesAutoresizingMaskIntoConstraints = false
+    content.addSubview(hint, positioned: .above, relativeTo: nil)
+    NSLayoutConstraint.activate([
+      hint.centerXAnchor.constraint(equalTo: content.centerXAnchor),
+      hint.topAnchor.constraint(equalTo: content.topAnchor, constant: 8),
+      hint.widthAnchor.constraint(lessThanOrEqualTo: content.widthAnchor, constant: -24),
+    ])
+    mergeDragHint = hint
+  }
+
+  fileprivate func endMergeDrag() {
+    mergePreview?.orderOut(nil)
+    mergePreview = nil
+    titleBarPressPoint = nil
+    didDragTitleBar = false
+    mergeDragTimer?.invalidate()
+    mergeDragTimer = nil
+    if let mergeDragEscapeMonitor { NSEvent.removeMonitor(mergeDragEscapeMonitor) }
+    mergeDragEscapeMonitor = nil
+    mergeDragHint?.removeFromSuperview()
+    mergeDragHint = nil
+  }
+
+  func windowDidResignKey(_ notification: Notification) {
+    endMergeDrag()
+  }
+
   /// 中文：用户移动前台窗口时保存其位置和显示器。
   /// English: Saves position and display when the foreground window moves.
   func windowDidMove(_ notification: Notification) {
@@ -1167,6 +1305,7 @@ final class WorkspaceFlutterWindowController: NSWindowController,
   /// 中文：关闭窗口时释放此工作区的协调与 Engine 资源。
   /// English: Releases this workspace's coordinator and Engine resources on close.
   func windowWillClose(_ notification: Notification) {
+    endMergeDrag()
     moveSave.cancel()
     coordinator?.workspaceWillClose(self)
     shutDownEngine()
@@ -1641,6 +1780,7 @@ final class WorkspaceFlutterWindowController: NSWindowController,
   }
 
   private func prepareForShutdown(completion: @escaping () -> Void) {
+    endMergeDrag()
     if isPreparedForShutdown || didShutDownEngine {
       completion()
       return
@@ -2549,13 +2689,69 @@ final class WindowCoordinator {
     mergeWorkspaceWindows(workspaceControllers())
   }
 
+  /// Hit-test through the moving window using Window Server z-order, including
+  /// intervening windows owned by other apps. Coordinates are in screen space.
+  fileprivate func dragMergeTarget(below source: MainFlutterWindow, at point: NSPoint) -> MainFlutterWindow? {
+    let number = NSWindow.windowNumber(at: point, belowWindowWithWindowNumber: source.windowNumber)
+    guard let target = NSApp.window(withWindowNumber: number) as? MainFlutterWindow,
+          canDropWorkspace(source, onto: target, at: point) else { return nil }
+    return target
+  }
+
+  private func canDropWorkspace(
+    _ source: MainFlutterWindow, onto target: MainFlutterWindow, at point: NSPoint
+  ) -> Bool {
+    guard !isTerminating, source !== target,
+          workspaceController(forKeyWindow: source)?.canParticipateInDragMerge == true,
+          workspaceController(forKeyWindow: target)?.canParticipateInDragMerge == true,
+          target.frame.contains(point) else { return false }
+    let contentTop = target.contentRect(forFrameRect: target.frame).maxY
+    // The first content row hosts the preview even before a standalone window has tabs.
+    guard point.y >= contentTop - gitDesktopWorkspaceTabStripHeight else { return false }
+
+    // Only one persisted group exists. Do not disband an unrelated group.
+    return mergedWorkspaceOrder.isEmpty ||
+      selectedMergedWorkspaceWindow === source || selectedMergedWorkspaceWindow === target
+  }
+
+  /// Both hover and release use the original target tab midpoints so the moving
+  /// preview never changes its own hit regions.
+  fileprivate func mergePlacement(
+    _ source: MainFlutterWindow, onto target: MainFlutterWindow, at point: NSPoint
+  ) -> (existing: [MainFlutterWindow], incoming: [MainFlutterWindow], index: Int)? {
+    guard canDropWorkspace(source, onto: target, at: point) else { return nil }
+    let group = mergedWorkspaceWindows
+    let existing = selectedMergedWorkspaceWindow === target ? group : [target]
+    let incoming = selectedMergedWorkspaceWindow === source ? group : [source]
+    let fraction = (point.x - target.frame.minX) / target.frame.width
+    let index = Int((fraction * CGFloat(existing.count)).rounded())
+    return (existing, incoming, index)
+  }
+
+  /// Revalidate the drop and insert the incoming workspaces at the previewed slot.
+  @discardableResult
+  func mergeDroppedWorkspace(
+    _ source: MainFlutterWindow, onto target: MainFlutterWindow, at point: NSPoint
+  ) -> Bool {
+    guard let placement = mergePlacement(source, onto: target, at: point) else { return false }
+    var windows = placement.existing
+    windows.insert(contentsOf: placement.incoming, at: placement.index)
+    let controllers = windows.compactMap { workspaceController(forKeyWindow: $0) }
+    guard controllers.count == windows.count else { return false }
+    isMergedWorkspaceTabStripVisible = true
+    mergeWorkspaceWindows(controllers, selecting: source, dropFrame: target.frame)
+    return true
+  }
+
   /// 中文：只把指定工作区收拢为自绘标签组，不改变批次外的独立窗口。
   ///
   /// English: Collects only the specified workspaces into the custom strip,
   /// leaving windows outside that batch independent.
   private func mergeWorkspaceWindows(
     _ controllers: [WorkspaceFlutterWindowController],
-    restoringPlacement: Bool = false
+    restoringPlacement: Bool = false,
+    selecting preferredWindow: MainFlutterWindow? = nil,
+    dropFrame: NSRect? = nil
   ) {
     guard controllers.count > 1 else {
       return
@@ -2563,7 +2759,7 @@ final class WindowCoordinator {
     dismissWorkspaceTabOverview()
     let windows = controllers.compactMap { $0.window as? MainFlutterWindow }
     guard windows.count > 1,
-          let primary = activeWorkspaceWindow(from: controllers),
+          let primary = preferredWindow ?? activeWorkspaceWindow(from: controllers),
           windows.contains(where: { $0 === primary }) else {
       return
     }
@@ -2586,7 +2782,7 @@ final class WindowCoordinator {
     let sharedFrame = restoringPlacement
       ? (wasAlreadyMerged ? mergedFrameBeforeUpdate : restoredFrame(for: .mergedWorkspace))
         ?? primary.frame
-      : primary.frame
+      : (dropFrame ?? primary.frame)
     if primary.frame != sharedFrame {
       primary.setFrame(sharedFrame, display: false)
     }
@@ -2745,13 +2941,33 @@ final class WindowCoordinator {
   ///
   /// English: Re-merges verified windows explicitly listed in the restored
   /// group, without absorbing independently restored workspaces.
-  private func mergeVerifiedRestoredWorkspaceGroupIfPossible() {
-    let controllers = restoredMergedWorkspacePathOrder.compactMap {
+  @discardableResult
+  private func mergeVerifiedRestoredWorkspaceGroupIfPossible() -> Bool {
+    let restored = restoredMergedWorkspacePathOrder.compactMap {
       workspaceIndex.host(for: $0)
     }.filter(\.hasVerifiedRepository)
-    if controllers.count > 1 {
-      mergeWorkspaceWindows(controllers, restoringPlacement: true)
+    guard restored.count > 1 else { return false }
+    let current = mergedWorkspaceWindows.compactMap { workspaceController(forKeyWindow: $0) }
+    var order = current
+    if current.isEmpty {
+      order = restored
+    } else {
+      // A manually formed, unrelated group owns the single available tab strip.
+      guard restored.contains(where: { current.contains($0) }) else { return false }
+      // Insert missing restored tabs before their next known neighbour. Leave
+      // the relative order and selection of all live tabs under user control.
+      var insertion = order.endIndex
+      for controller in restored.reversed() {
+        if let existing = order.firstIndex(of: controller) {
+          insertion = existing
+        } else {
+          order.insert(controller, at: insertion)
+        }
+      }
+      guard order.count != current.count else { return false }
     }
+    mergeWorkspaceWindows(order, restoringPlacement: true, selecting: selectedMergedWorkspaceWindow)
+    return true
   }
 
   /// Selects the current workspace as tab host, falling back to the most
@@ -2941,11 +3157,123 @@ final class WindowCoordinator {
     return detachMergedWorkspace(detachedWindow)
   }
 
-  /// 中文：将指定工作区从合并组移出，供菜单和生命周期测试共用。
-  /// English: Detaches a specified workspace from its merged group for both
-  /// menu routing and lifecycle tests.
+  /// 中文：把标签实时拆成真实窗口，并跟随指针直到手势结束。松手在另一工作区的标签行
+  /// 会按预览位置合并，其他位置保持独立；Esc 放回原标签位置。位置和组成员只在手势
+  /// 结束时保存。[grabX] 为按下点距窗口左边缘的偏移；全屏或窗口不可拆时返回 false。
+  ///
+  /// English: Tears a tab off into its real window and tracks the pointer until
+  /// the gesture ends. Releasing over another workspace's tab row merges at the
+  /// previewed slot, anywhere else keeps it standalone, and Esc puts the tab
+  /// back. Placement and membership persist only when the gesture ends. [grabX]
+  /// is the press offset from the window's left edge. Returns false in full
+  /// screen or when the window cannot be detached.
   @discardableResult
-  func detachMergedWorkspace(_ detachedWindow: MainFlutterWindow) -> Bool {
+  func tearOffMergedWorkspace(
+    _ window: MainFlutterWindow, at start: NSPoint, grabX: CGFloat
+  ) -> Bool {
+    guard !isTerminating, canManageMergedWorkspace(window),
+          let controller = workspaceController(forKeyWindow: window),
+          let selected = selectedMergedWorkspaceWindow,
+          !selected.styleMask.contains(.fullScreen),
+          let index = mergedWorkspaceWindows.firstIndex(of: window) else { return false }
+    let group = mergedWorkspaceWindows
+    let groupFrame = selected.frame
+    let restoredPaths = restoredMergedWorkspacePathOrder
+    func frame(at point: NSPoint) -> NSRect {
+      let screen = NSScreen.screens.first { NSMouseInRect(point, $0.frame, false) }
+      return gitDesktopTabDragWindowFrame(
+        size: groupFrame.size, pointer: point, grabX: grabX, visibleFrame: screen?.visibleFrame
+      )
+    }
+    guard detachMergedWorkspace(window, trackingFrame: frame(at: start)) else { return false }
+    let remainingPaths = restoredMergedWorkspacePathOrder
+
+    /// Leaves the window where it is, or merges it into the hovered tab row.
+    func finish(at point: NSPoint?) {
+      let target = point.flatMap { dragMergeTarget(below: window, at: $0) }
+      controller.endMergeDrag()
+      controller.cancelPendingWindowMove()
+      if let point, let target, mergeDroppedWorkspace(window, onto: target, at: point) { return }
+      saveWindowPlacement(of: window, for: .workspace, workspace: controller)
+      persistOpenWorkspaces()
+    }
+
+    /// Puts the tab back, keeping members that joined or closed meanwhile.
+    func restore() {
+      controller.endMergeDrag()
+      controller.cancelPendingWindowMove()
+      var windows = mergedWorkspaceWindows.isEmpty
+        ? group.filter { $0 !== window } : mergedWorkspaceWindows
+      windows.insert(window, at: min(index, windows.count))
+      let controllers = windows.compactMap { workspaceController(forKeyWindow: $0) }
+      guard controllers.count > 1 else { return finish(at: nil) }
+      if restoredMergedWorkspacePathOrder == remainingPaths {
+        restoredMergedWorkspacePathOrder = restoredPaths
+      }
+      mergeWorkspaceWindows(
+        controllers,
+        selecting: workspaceController(forKeyWindow: selected) == nil ? window : selected,
+        dropFrame: groupFrame
+      )
+    }
+
+    var wasActive = NSApp.isActive
+    // Some input sources never report a pressed button, so a short pause must
+    // not look like a release for them.
+    let reportsButton = NSEvent.pressedMouseButtons & 1 != 0
+    var idlePolls = 0
+    while true {
+      let next = NSApp.nextEvent(
+        matching: [.leftMouseDragged, .leftMouseUp, .keyDown],
+        until: Date(timeIntervalSinceNow: 0.2), inMode: .eventTracking, dequeue: true
+      )
+      guard !isTerminating, workspaceController(forKeyWindow: window) === controller,
+            window.isVisible else {
+        controller.endMergeDrag()
+        return true
+      }
+      let lostFocus = wasActive && !NSApp.isActive
+      wasActive = NSApp.isActive
+      guard let event = next else {
+        // Window Server can swallow the release, so fall back to button state.
+        idlePolls += 1
+        let released = NSEvent.pressedMouseButtons & 1 == 0
+          && (reportsButton || idlePolls >= 25)
+        if lostFocus || released {
+          finish(at: nil)
+          return true
+        }
+        continue
+      }
+      idlePolls = 0
+      if event.type == .keyDown {
+        if event.keyCode == 53 {
+          restore()
+          return true
+        }
+        continue
+      }
+      let point = gitDesktopScreenPoint(of: event)
+      window.setFrameOrigin(frame(at: point).origin)
+      if event.type == .leftMouseUp || lostFocus {
+        finish(at: lostFocus ? nil : point)
+        return true
+      }
+      controller.showMergeDragHint(target: dragMergeTarget(below: window, at: point), at: point)
+    }
+  }
+
+  /// 中文：将指定工作区从合并组移出，供菜单和生命周期测试共用。提供 [trackingFrame]
+  /// 时窗口直接使用该位置，保存由仍在进行的拖动手势在结束时完成。
+  ///
+  /// English: Detaches a specified workspace from its merged group for both
+  /// menu routing and lifecycle tests. With [trackingFrame] the window takes
+  /// that frame and the ongoing drag persists the result when it ends.
+  @discardableResult
+  func detachMergedWorkspace(
+    _ detachedWindow: MainFlutterWindow, at dropPoint: NSPoint? = nil,
+    trackingFrame: NSRect? = nil
+  ) -> Bool {
     guard canManageMergedWorkspace(detachedWindow),
           let detachedIndex = mergedWorkspaceOrder.firstIndex(
             of: ObjectIdentifier(detachedWindow)
@@ -2962,13 +3290,14 @@ final class WindowCoordinator {
       afterDetaching: detachedRepositoryPath
     )
     workspaceController(forKeyWindow: detachedWindow)?.flushPendingWindowMove()
-    let sharedFrame = detachedWindow.frame
+    let sharedFrame = selectedMergedWorkspaceWindow?.frame ?? detachedWindow.frame
     mergedWorkspaceOrder.remove(at: detachedIndex)
     detachedWindow.removeWorkspaceTabStrip()
     let remainingWindows = mergedWorkspaceWindows
     if remainingWindows.count > 1 {
       let nextIndex = min(detachedIndex, remainingWindows.count - 1)
-      let nextWindow = remainingWindows[nextIndex]
+      let nextWindow = remainingWindows.first { $0 === selectedMergedWorkspaceWindow }
+        ?? remainingWindows[nextIndex]
       selectedMergedWorkspaceWindow = nextWindow
       nextWindow.setFrame(sharedFrame, display: false)
       refreshMergedWorkspaceTabStrips()
@@ -2984,10 +3313,19 @@ final class WindowCoordinator {
       }
     }
 
+    if let trackingFrame {
+      detachedWindow.setFrame(trackingFrame, display: false)
+      detachedWindow.bringToFrontImmediately()
+      return true
+    }
+    let dropScreen = dropPoint.flatMap { point in
+      NSScreen.screens.first { $0.frame.contains(point) }
+    }
     let detachedFrame = gitDesktopDetachedWindowFrame(
       currentFrame: sharedFrame,
-      visibleFrame: (detachedWindow.screen ?? NSScreen.main)?.visibleFrame
-        ?? sharedFrame
+      visibleFrame: (dropScreen ?? detachedWindow.screen ?? NSScreen.main)?.visibleFrame
+        ?? sharedFrame,
+      dropPoint: dropPoint
     )
     detachedWindow.setFrame(detachedFrame, display: false)
     detachedWindow.bringToFrontImmediately()
@@ -3076,6 +3414,12 @@ final class WindowCoordinator {
         },
         reorderHandler: { [weak self] movedWindow, destinationIndex in
           self?.moveMergedWorkspace(movedWindow, to: destinationIndex)
+        },
+        detachHandler: { [weak self] window, point in
+          self?.detachMergedWorkspace(window, at: point)
+        },
+        tearOffHandler: { [weak self] window, point, grabX in
+          self?.tearOffMergedWorkspace(window, at: point, grabX: grabX) ?? false
         }
       )
     }
@@ -3215,16 +3559,11 @@ final class WindowCoordinator {
       let mergedWorkspacePaths = savedSnapshot.mergedWorkspacePaths.filter {
         restorablePathSet.contains($0)
       }
-      self.restoredMergedWorkspacePathOrder = mergedWorkspacePaths
       self.workspaceRestoreStore.save(
         paths: restorablePaths,
         mergedWorkspacePaths: mergedWorkspacePaths
       )
-      self.workspaceRestorationGate.begin(
-        paths: restorablePaths,
-        mergedPaths: mergedWorkspacePaths
-      )
-      self.scheduleWorkspaceRestorationTimeout()
+      self.beginWorkspaceRestoration(paths: restorablePaths, mergedPaths: mergedWorkspacePaths)
       for repositoryPath in restorablePaths {
         self.openWorkspace(
           repositoryPath: repositoryPath,
@@ -3239,6 +3578,13 @@ final class WindowCoordinator {
         }
       }
     }
+  }
+
+  /// Track the original tab order until all restored workspaces report or time out.
+  func beginWorkspaceRestoration(paths: [String], mergedPaths: [String]) {
+    restoredMergedWorkspacePathOrder = mergedPaths
+    workspaceRestorationGate.begin(paths: paths, mergedPaths: mergedPaths)
+    scheduleWorkspaceRestorationTimeout()
   }
 
   /// 中文：完成一个恢复仓库的验证；全部完成后才合并并持久化最终窗口状态。
@@ -3295,12 +3641,7 @@ final class WindowCoordinator {
     workspaceRestorationTimeoutWorkItem?.cancel()
     workspaceRestorationTimeoutWorkItem = nil
 
-    let restoredControllers = completion.mergedPathsToRestore.compactMap {
-      workspaceIndex.host(for: $0)
-    }
-    if completion.shouldMerge, restoredControllers.count > 1 {
-      mergeWorkspaceWindows(restoredControllers, restoringPlacement: true)
-    } else {
+    if !completion.shouldMerge || !mergeVerifiedRestoredWorkspaceGroupIfPossible() {
       persistOpenWorkspaces()
     }
   }
