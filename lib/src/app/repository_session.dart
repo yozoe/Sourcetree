@@ -5903,10 +5903,10 @@ final class RepositorySessionController
     }
   }
 
-  /// 在当前已加载历史中的提交上创建标签，并可将这个单独标签推送到指定远端。
+  /// 在 HEAD 或当前已加载历史中的提交上创建标签，并可将这个单独标签推送到指定远端。
   ///
-  /// English: Creates a tag at one loaded historical commit and can push only
-  /// that tag to an explicitly selected configured remote.
+  /// English: Creates a tag at HEAD or one loaded historical commit and can
+  /// push only that tag to an explicitly selected configured remote.
   Future<bool> createTag(GitCreateTagOptions options) async {
     if (!_isInsideTrackedGitTask) {
       return _trackBooleanGitTask(() => createTag(options));
@@ -5922,7 +5922,8 @@ final class RepositorySessionController
         state.operationState != GitRepositoryOperationState.none ||
         name.isEmpty ||
         objectId.isEmpty ||
-        !state.commits.any((commit) => commit.objectId == objectId) ||
+        (objectId != status.branch.objectId &&
+            !state.commits.any((commit) => commit.objectId == objectId)) ||
         state.tags.any((tag) => tag.name == name) ||
         (pushRemote != null &&
             (pushRemote.isEmpty || !state.remoteNames.contains(pushRemote)))) {

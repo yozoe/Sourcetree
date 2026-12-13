@@ -1021,15 +1021,13 @@ class _RepositoryWorkspaceScreenState
       case 'tag':
         final session = ref.read(repositorySessionProvider);
         final overview = mapRepositoryOverview(session);
-        final targetCommitId =
-            session.selectedCommitId ?? session.status?.branch.objectId;
         final availability = nativeWorkspaceMenuAvailability(
           session,
           overview,
           selectedChanges: _nativeSelectedChanges(overview),
         );
-        if (availability.canTag && targetCommitId != null) {
-          await _showTagDialog(defaultCommitId: targetCommitId);
+        if (availability.canTag) {
+          await _showTagDialog(initialCommitId: session.selectedCommitId);
         }
       case 'pull':
         final overview = mapRepositoryOverview(
@@ -1762,6 +1760,8 @@ class _RepositoryWorkspaceScreenState
         unawaited(_showCreateStashDialog());
       case RepositoryAction.createBranch:
         _showBranchManagerDialog();
+      case RepositoryAction.createTag:
+        unawaited(_showTagDialog());
       case RepositoryAction.mergeBranch:
         _showMergeBranchDialog();
     }
@@ -2699,14 +2699,14 @@ class _RepositoryWorkspaceScreenState
   /// create, checkout, or safe-delete operation through the session layer.
   Future<void> _showBranchManagerDialog({String? initialCommitId}) async {
     final session = ref.read(repositorySessionProvider);
-    final result = await showGeneralDialog<_BranchManagerResult>(
+    final result = await showGeneralDialog<BranchManagerResult>(
       context: context,
       barrierDismissible: true,
       barrierLabel: '分支管理',
       barrierColor: Colors.black.withValues(alpha: .24),
       transitionDuration: const Duration(milliseconds: 240),
       pageBuilder: (context, animation, secondaryAnimation) =>
-          _BranchManagerDialog(
+          BranchManagerDialog(
             session: session,
             initialCommitId: initialCommitId,
           ),
@@ -2733,7 +2733,7 @@ class _RepositoryWorkspaceScreenState
     final controller = ref.read(repositorySessionProvider.notifier);
     bool completed;
     String message;
-    if (result.action == _BranchManagerAction.create) {
+    if (result.action == BranchManagerAction.create) {
       final branchName = result.branchName!;
       completed = result.sourceCommitId == null
           ? await controller.createLocalBranch(branchName)
@@ -2769,7 +2769,7 @@ class _RepositoryWorkspaceScreenState
   ///
   /// English: Confirms deletion scope, remote impact, and local force-delete
   /// risk before any destructive Git command is started.
-  Future<bool> _confirmBranchDeletion(_BranchManagerResult result) async {
+  Future<bool> _confirmBranchDeletion(BranchManagerResult result) async {
     final local = result.localBranchNames;
     final remote = result.remoteBranchNames;
     final details = <String>[
@@ -3758,26 +3758,27 @@ class _RepositoryWorkspaceScreenState
         await _confirmCherryPickCommit(commit);
         return;
       case RepositoryCommitContextAction.tag:
-        await _showTagDialog(defaultCommitId: commit.oid);
+        await _showTagDialog(initialCommitId: commit.oid);
         return;
     }
   }
 
-  /// 中文：显示标签管理面板，并使用明确提交作为新标签的默认目标。
+  /// 中文：显示标签管理面板；给出 [initialCommitId] 时预选该提交，否则以工作副本
+  /// 父节点为目标。
   ///
-  /// English: Shows tag management with an explicit commit as the default
-  /// target for a newly created tag.
-  Future<void> _showTagDialog({required String defaultCommitId}) async {
+  /// English: Shows tag management with [initialCommitId] preselected, or the
+  /// working-copy parent as the target when it is omitted.
+  Future<void> _showTagDialog({String? initialCommitId}) async {
     if (!mounted) return;
     final session = ref.read(repositorySessionProvider);
-    final result = await showGeneralDialog<_TagDialogResult>(
+    final result = await showGeneralDialog<TagDialogResult>(
       context: context,
       barrierDismissible: true,
       barrierLabel: '标签',
       barrierColor: Colors.black.withValues(alpha: .24),
       transitionDuration: const Duration(milliseconds: 200),
       pageBuilder: (context, animation, secondaryAnimation) =>
-          _TagDialog(session: session, defaultCommitId: defaultCommitId),
+          TagDialog(session: session, initialCommitId: initialCommitId),
       transitionBuilder: (context, animation, secondaryAnimation, child) =>
           FadeTransition(
             opacity: CurvedAnimation(parent: animation, curve: Curves.easeOut),
@@ -3793,10 +3794,10 @@ class _RepositoryWorkspaceScreenState
 
     final controller = ref.read(repositorySessionProvider.notifier);
     final completed = switch (result) {
-      _CreateTagDialogResult(:final options) => await controller.createTag(
+      CreateTagDialogResult(:final options) => await controller.createTag(
         options,
       ),
-      _DeleteTagDialogResult(:final options) =>
+      DeleteTagDialogResult(:final options) =>
         await _confirmTagDeletion(options) && mounted
             ? await controller.deleteTag(options)
             : false,
@@ -3805,7 +3806,7 @@ class _RepositoryWorkspaceScreenState
     final sessionAfterOperation = ref.read(repositorySessionProvider);
     final operationMessage = sessionAfterOperation.message;
     final createdLocally = switch (result) {
-      _CreateTagDialogResult(:final options)
+      CreateTagDialogResult(:final options)
           when !completed &&
               options.pushRemoteName != null &&
               sessionAfterOperation.tags.any(
@@ -3815,7 +3816,7 @@ class _RepositoryWorkspaceScreenState
       _ => false,
     };
     final message = switch (result) {
-      _CreateTagDialogResult(:final options) =>
+      CreateTagDialogResult(:final options) =>
         completed
             ? options.pushRemoteName == null
                   ? '已添加标签 ${options.name}。'
@@ -3823,7 +3824,7 @@ class _RepositoryWorkspaceScreenState
             : createdLocally
             ? '已创建本地标签 ${options.name}，但推送到 ${options.pushRemoteName} 失败：${operationMessage ?? '请检查远端和认证。'}'
             : '标签未添加：${operationMessage ?? '请检查标签名、当前提交和仓库状态。'}',
-      _DeleteTagDialogResult(:final options) =>
+      DeleteTagDialogResult(:final options) =>
         completed
             ? options.deleteRemoteName == null
                   ? '已删除本地标签 ${options.name}。'
@@ -8495,10 +8496,14 @@ class _CloneDialogState extends State<_CloneDialog> {
   );
 }
 
-enum _BranchManagerAction { create, delete }
+/// 中文：分支管理面板的两种模式。
+/// English: The two modes of the branch manager.
+enum BranchManagerAction { create, delete }
 
-final class _BranchManagerResult {
-  const _BranchManagerResult({
+/// 中文：分支管理面板确认后返回的操作。
+/// English: The operation confirmed in the branch manager.
+final class BranchManagerResult {
+  const BranchManagerResult({
     required this.action,
     this.branchName,
     this.sourceCommitId,
@@ -8508,7 +8513,7 @@ final class _BranchManagerResult {
     this.forceLocalDelete = false,
   });
 
-  final _BranchManagerAction action;
+  final BranchManagerAction action;
   final String? branchName;
   final String? sourceCommitId;
   final bool checkout;
@@ -8531,21 +8536,28 @@ final class _BranchDeletionTarget {
   String get key => '${isRemote ? 'remote' : 'local'}:$name';
 }
 
-class _BranchManagerDialog extends StatefulWidget {
-  const _BranchManagerDialog({required this.session, this.initialCommitId});
+/// 中文：Sourcetree 风格的新建和删除分支面板；给出 [initialCommitId] 时预选该提交。
+/// English: Sourcetree-style panel to create and delete branches, with
+/// [initialCommitId] preselected when given.
+class BranchManagerDialog extends StatefulWidget {
+  const BranchManagerDialog({
+    super.key,
+    required this.session,
+    this.initialCommitId,
+  });
 
   final RepositorySessionState session;
   final String? initialCommitId;
 
   @override
-  State<_BranchManagerDialog> createState() => _BranchManagerDialogState();
+  State<BranchManagerDialog> createState() => _BranchManagerDialogState();
 }
 
-class _BranchManagerDialogState extends State<_BranchManagerDialog> {
+class _BranchManagerDialogState extends State<BranchManagerDialog> {
   late final TextEditingController _nameController;
   final _selectedDeletionKeys = <String>{};
   String? _selectedCommitId;
-  _BranchManagerAction _action = _BranchManagerAction.create;
+  BranchManagerAction _action = BranchManagerAction.create;
   bool _useSpecifiedCommit = false;
   bool _checkout = true;
   bool _forceLocalDelete = false;
@@ -8601,37 +8613,20 @@ class _BranchManagerDialogState extends State<_BranchManagerDialog> {
     super.dispose();
   }
 
-  /// 中文：打开已加载提交的选择器。
-  /// English: Opens the picker for loaded commits.
-  Future<void> _chooseCommit() async {
-    final selected = await showDialog<String>(
-      context: context,
-      builder: (context) => _CommitBasePicker(commits: session.commits),
-    );
-    if (!mounted || selected == null) return;
-    setState(() => _selectedCommitId = selected);
-  }
-
   /// 中文：校验并返回分支管理操作结果。
   /// English: Validates and returns the branch manager operation result.
   void _submit() {
+    if (!_canSubmit) return;
     final branchName = _nameController.text.trim();
-    if (_action == _BranchManagerAction.create &&
-        _useSpecifiedCommit &&
-        _selectedCommitId == null) {
-      return;
-    }
-    if (_action == _BranchManagerAction.create && branchName.isEmpty) return;
     final targets = _deletionTargets
         .where((target) => _selectedDeletionKeys.contains(target.key))
         .toList(growable: false);
-    if (_action == _BranchManagerAction.delete && targets.isEmpty) return;
     Navigator.of(context).pop(
-      _BranchManagerResult(
+      BranchManagerResult(
         action: _action,
-        branchName: _action == _BranchManagerAction.create ? branchName : null,
+        branchName: _action == BranchManagerAction.create ? branchName : null,
         sourceCommitId: _useSpecifiedCommit ? _selectedCommitId : null,
-        checkout: _action == _BranchManagerAction.create && _checkout,
+        checkout: _action == BranchManagerAction.create && _checkout,
         localBranchNames: [
           for (final target in targets)
             if (!target.isRemote) target.name,
@@ -8645,24 +8640,11 @@ class _BranchManagerDialogState extends State<_BranchManagerDialog> {
     );
   }
 
-  /// 中文：格式化提交短 ID 和标题供基点选择显示。
-  /// English: Formats a commit short ID and subject for base selection.
-  String _commitLabel(String objectId) {
-    final commit = session.commits.firstWhere(
-      (candidate) => candidate.objectId == objectId,
-      orElse: () => session.commits.first,
-    );
-    final shortId = commit.objectId.length > 8
-        ? commit.objectId.substring(0, 8)
-        : commit.objectId;
-    return '$shortId  ${commit.subject.isEmpty ? '（无提交标题）' : commit.subject}';
-  }
-
   /// 中文：构建带动画状态切换的创建/删除模式按钮。
   /// English: Builds an animated create/delete mode button.
   Widget _modeButton(
     BuildContext context, {
-    required _BranchManagerAction action,
+    required BranchManagerAction action,
     required IconData icon,
     required String label,
     required Color accent,
@@ -8697,113 +8679,98 @@ class _BranchManagerDialogState extends State<_BranchManagerDialog> {
     );
   }
 
-  /// 中文：显示当前分支，只读且不改变 Git 状态。
-  /// English: Displays the current branch without changing Git state.
-  Widget _currentBranchField(BuildContext context) {
-    return InputDecorator(
-      decoration: const InputDecoration(
-        labelText: '当前分支',
-        border: OutlineInputBorder(),
-        isDense: true,
-      ),
-      child: Text(
-        _currentBranch,
-        style: Theme.of(context).textTheme.bodyMedium,
-      ),
-    );
-  }
+  /// 中文：判断输入的名称是否与现有本地分支重复。
+  /// English: Whether the entered name matches an existing local branch.
+  bool get _nameExists => session.localBranches.any(
+    (branch) => branch.name == _nameController.text.trim(),
+  );
 
-  /// 中文：构建提交基点单选入口。
-  /// English: Builds a commit-base radio entry.
-  Widget _sourceRadio({required bool specified}) {
-    final selected = _useSpecifiedCommit == specified;
-    return InkWell(
-      onTap: () => setState(() {
-        _useSpecifiedCommit = specified;
-        if (!specified) _selectedCommitId = null;
-      }),
-      borderRadius: BorderRadius.circular(GitDesktopRadius.sm),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 2),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              selected ? GitDesktopIcons.radioOn : GitDesktopIcons.radioOff,
-              size: 18,
-              color: selected ? Theme.of(context).colorScheme.primary : null,
-            ),
-            const SizedBox(width: 5),
-            Text(specified ? '指定的提交' : '工作副本父节点'),
-          ],
-        ),
-      ),
-    );
-  }
+  /// 中文：判断当前模式的输入是否足以提交。
+  /// English: Whether the current mode has enough input to submit.
+  bool get _canSubmit => switch (_action) {
+    BranchManagerAction.create =>
+      _nameController.text.trim().isNotEmpty &&
+          !_nameExists &&
+          (!_useSpecifiedCommit || _selectedCommitId != null),
+    BranchManagerAction.delete => _selectedDeletionKeys.isNotEmpty,
+  };
 
   /// 中文：构建新建分支表单。
   /// English: Builds the create-branch form.
   Widget _buildCreate(BuildContext context) {
-    final selectedCommit = _selectedCommitId;
-    final canSubmit =
-        _nameController.text.trim().isNotEmpty &&
-        (!_useSpecifiedCommit || selectedCommit != null);
+    final theme = Theme.of(context);
+    final tokens = GitDesktopColors.of(context);
+    final name = _nameController.text.trim();
     return SingleChildScrollView(
-      padding: const EdgeInsets.fromLTRB(20, 4, 20, 4),
+      padding: const EdgeInsets.fromLTRB(
+        GitDesktopSpace.s24,
+        GitDesktopSpace.s16,
+        GitDesktopSpace.s24,
+        GitDesktopSpace.s8,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          _currentBranchField(context),
-          const SizedBox(height: 12),
-          TextField(
-            key: const ValueKey<String>('branch-manager-name'),
-            controller: _nameController,
-            autofocus: true,
-            onChanged: (_) => setState(() {}),
-            decoration: const InputDecoration(
-              labelText: '新分支',
-              hintText: '例如 feature/new-workflow',
-              border: OutlineInputBorder(),
-              isDense: true,
+          Text('当前分支', style: theme.textTheme.bodySmall),
+          const SizedBox(height: GitDesktopSpace.s4),
+          Container(
+            padding: const EdgeInsets.all(GitDesktopSpace.s8),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surfaceContainerLow,
+              border: Border.all(color: tokens.border),
+              borderRadius: BorderRadius.circular(GitDesktopRadius.sm),
+            ),
+            child: Text(_currentBranch, style: theme.textTheme.bodyMedium),
+          ),
+          const SizedBox(height: GitDesktopSpace.s12),
+          _RefDialogRow(
+            label: '新分支：',
+            child: TextField(
+              key: const ValueKey<String>('branch-manager-name'),
+              controller: _nameController,
+              autofocus: true,
+              onChanged: (_) => setState(() {}),
+              onSubmitted: (_) => _submit(),
             ),
           ),
-          const SizedBox(height: 12),
-          Text('提交基点', style: Theme.of(context).textTheme.labelLarge),
-          const SizedBox(height: 4),
-          _sourceRadio(specified: false),
-          _sourceRadio(specified: true),
-          if (_useSpecifiedCommit)
-            Padding(
-              padding: const EdgeInsets.only(left: 23, top: 3),
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: OutlinedButton.icon(
-                  onPressed: session.commits.isEmpty ? null : _chooseCommit,
-                  icon: const Icon(GitDesktopIcons.commit, size: 16),
-                  label: Text(
-                    selectedCommit == null
-                        ? '选择提交...'
-                        : _commitLabel(selectedCommit),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
+          const SizedBox(height: GitDesktopSpace.s4),
+          _RefDialogRow(
+            child: Text(
+              name.isEmpty
+                  ? '预览'
+                  : _nameExists
+                  ? '分支 $name 已存在。'
+                  : name,
+              key: const ValueKey<String>('branch-manager-preview'),
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: _nameExists ? tokens.danger : tokens.textMuted,
               ),
             ),
-          const SizedBox(height: 8),
-          CheckboxListTile(
-            value: _checkout,
-            onChanged: (value) => setState(() => _checkout = value ?? false),
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            controlAffinity: ListTileControlAffinity.leading,
-            title: const Text('检出新分支'),
           ),
-          Align(
-            alignment: Alignment.centerRight,
-            child: FilledButton(
-              key: const ValueKey<String>('branch-manager-create'),
-              onPressed: canSubmit ? _submit : null,
-              child: const Text('创建分支'),
+          const SizedBox(height: GitDesktopSpace.s8),
+          _RefDialogRow(
+            label: '提交：',
+            child: _CommitSourceField(
+              commits: session.commits,
+              specified: _useSpecifiedCommit,
+              objectId: _selectedCommitId,
+              onChanged: (specified, objectId) => setState(() {
+                _useSpecifiedCommit = specified;
+                _selectedCommitId = objectId;
+              }),
+            ),
+          ),
+          const SizedBox(height: GitDesktopSpace.s4),
+          _RefDialogRow(
+            child: CheckboxListTile(
+              value: _checkout,
+              onChanged: (value) => setState(() => _checkout = value ?? false),
+              dense: true,
+              horizontalTitleGap: GitDesktopSpace.s4,
+              visualDensity: const VisualDensity(horizontal: -4, vertical: -4),
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+              title: const Text('检出新分支'),
             ),
           ),
         ],
@@ -8815,7 +8782,6 @@ class _BranchManagerDialogState extends State<_BranchManagerDialog> {
   /// English: Builds the safe-delete branch form.
   Widget _buildDelete(BuildContext context) {
     final targets = _deletionTargets;
-    final selectedCount = _selectedDeletionKeys.length;
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(20, 4, 20, 4),
       child: Column(
@@ -8943,6 +8909,8 @@ class _BranchManagerDialogState extends State<_BranchManagerDialog> {
             onChanged: (value) =>
                 setState(() => _forceLocalDelete = value ?? false),
             dense: true,
+            horizontalTitleGap: GitDesktopSpace.s4,
+            visualDensity: const VisualDensity(horizontal: -4, vertical: -4),
             contentPadding: EdgeInsets.zero,
             controlAffinity: ListTileControlAffinity.leading,
             title: const Text('忽略合并状态强行删除'),
@@ -8951,16 +8919,6 @@ class _BranchManagerDialogState extends State<_BranchManagerDialog> {
             '当前检出的本地分支不能删除。远端分支会从对应远端删除。',
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
               color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 12),
-          Align(
-            alignment: Alignment.centerRight,
-            child: FilledButton.icon(
-              key: const ValueKey<String>('branch-manager-delete'),
-              onPressed: selectedCount > 0 ? _submit : null,
-              icon: const Icon(GitDesktopIcons.delete, size: 17),
-              label: const Text('删除分支'),
             ),
           ),
         ],
@@ -8991,7 +8949,7 @@ class _BranchManagerDialogState extends State<_BranchManagerDialog> {
               child: Row(
                 children: [
                   Text(
-                    _action == _BranchManagerAction.create ? '新建分支' : '删除分支',
+                    _action == BranchManagerAction.create ? '新建分支' : '删除分支',
                     style: Theme.of(context).textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w700,
                     ),
@@ -8999,7 +8957,7 @@ class _BranchManagerDialogState extends State<_BranchManagerDialog> {
                   const Spacer(),
                   _modeButton(
                     context,
-                    action: _BranchManagerAction.create,
+                    action: BranchManagerAction.create,
                     icon: GitDesktopIcons.branch,
                     label: '新建分支',
                     accent: colors.primary,
@@ -9007,7 +8965,7 @@ class _BranchManagerDialogState extends State<_BranchManagerDialog> {
                   const SizedBox(width: 3),
                   _modeButton(
                     context,
-                    action: _BranchManagerAction.delete,
+                    action: BranchManagerAction.delete,
                     icon: GitDesktopIcons.delete,
                     label: '删除分支',
                     accent: colors.error,
@@ -9028,7 +8986,7 @@ class _BranchManagerDialogState extends State<_BranchManagerDialog> {
                     child: child,
                   ),
                 ),
-                child: _action == _BranchManagerAction.create
+                child: _action == BranchManagerAction.create
                     ? KeyedSubtree(
                         key: const ValueKey<String>(
                           'branch-manager-create-view',
@@ -9043,16 +9001,16 @@ class _BranchManagerDialogState extends State<_BranchManagerDialog> {
                       ),
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: TextButton(
-                  key: const ValueKey<String>('branch-manager-cancel'),
-                  onPressed: () => Navigator.of(context).pop(),
-                  child: const Text('取消'),
-                ),
+            _RefDialogActions(
+              cancelKey: const ValueKey<String>('branch-manager-cancel'),
+              submitKey: ValueKey<String>(
+                _action == BranchManagerAction.create
+                    ? 'branch-manager-create'
+                    : 'branch-manager-delete',
               ),
+              label: _action == BranchManagerAction.create ? '创建分支' : '删除分支',
+              destructive: _action == BranchManagerAction.delete,
+              onSubmit: _canSubmit ? _submit : null,
             ),
           ],
         ),
@@ -9061,42 +9019,48 @@ class _BranchManagerDialogState extends State<_BranchManagerDialog> {
   }
 }
 
-enum _TagDialogMode { create, delete }
+/// 中文：标签面板的两种模式。
+/// English: The two modes of the tag panel.
+enum TagDialogMode { create, delete }
 
-sealed class _TagDialogResult {
-  const _TagDialogResult();
+/// 中文：标签面板确认后返回的操作。
+/// English: The operation confirmed in the tag panel.
+sealed class TagDialogResult {
+  const TagDialogResult();
 }
 
-final class _CreateTagDialogResult extends _TagDialogResult {
-  const _CreateTagDialogResult(this.options);
+final class CreateTagDialogResult extends TagDialogResult {
+  const CreateTagDialogResult(this.options);
 
   final GitCreateTagOptions options;
 }
 
-final class _DeleteTagDialogResult extends _TagDialogResult {
-  const _DeleteTagDialogResult(this.options);
+final class DeleteTagDialogResult extends TagDialogResult {
+  const DeleteTagDialogResult(this.options);
 
   final GitDeleteTagOptions options;
 }
 
-/// Sourcetree-style tag manager opened from a historical commit context menu.
+/// Sourcetree-style tag manager. New tags target the working-copy parent unless
+/// [initialCommitId] preselects a historical commit.
 ///
-/// 中文：从历史提交右键打开的标签管理面板；创建默认指向该提交，删除始终另行确认。
-class _TagDialog extends StatefulWidget {
-  const _TagDialog({required this.session, required this.defaultCommitId});
+/// 中文：Sourcetree 风格的标签管理面板；新标签默认指向工作副本父节点，给出
+/// [initialCommitId] 时预选该历史提交，删除始终另行确认。
+class TagDialog extends StatefulWidget {
+  const TagDialog({super.key, required this.session, this.initialCommitId});
 
   final RepositorySessionState session;
-  final String defaultCommitId;
+  final String? initialCommitId;
 
   @override
-  State<_TagDialog> createState() => _TagDialogState();
+  State<TagDialog> createState() => _TagDialogState();
 }
 
-class _TagDialogState extends State<_TagDialog> {
+class _TagDialogState extends State<TagDialog> {
   late final TextEditingController _nameController;
   late final TextEditingController _annotationController;
-  late String _targetCommitId;
-  _TagDialogMode _mode = _TagDialogMode.create;
+  String? _specifiedCommitId;
+  TagDialogMode _mode = TagDialogMode.create;
   bool _useSpecifiedCommit = false;
   bool _pushTag = false;
   bool _showAdvanced = false;
@@ -9113,7 +9077,12 @@ class _TagDialogState extends State<_TagDialog> {
     super.initState();
     _nameController = TextEditingController();
     _annotationController = TextEditingController();
-    _targetCommitId = widget.defaultCommitId;
+    final initialCommitId = widget.initialCommitId;
+    if (initialCommitId != null &&
+        session.commits.any((commit) => commit.objectId == initialCommitId)) {
+      _useSpecifiedCommit = true;
+      _specifiedCommitId = initialCommitId;
+    }
     _remoteName = _defaultRemote;
     _deleteRemoteName = _defaultRemote;
   }
@@ -9130,38 +9099,41 @@ class _TagDialogState extends State<_TagDialog> {
     return session.remoteNames.firstOrNull;
   }
 
-  String _commitLabel(String objectId) {
-    final commit = session.commits
-        .where((item) => item.objectId == objectId)
-        .firstOrNull;
-    final shortId = objectId.length > 8 ? objectId.substring(0, 8) : objectId;
-    if (commit == null || commit.subject.trim().isEmpty) return shortId;
-    return '$shortId  ${commit.subject}';
-  }
+  /// 中文：返回新标签指向的提交；指定的提交无效时为空。
+  /// English: Returns the commit the new tag targets, or null when the
+  /// specified commit is not valid.
+  String? get _targetCommitId => _useSpecifiedCommit
+      ? _specifiedCommitId
+      : session.status?.branch.objectId;
 
-  Future<void> _chooseCommit() async {
-    final selected = await showDialog<String>(
-      context: context,
-      builder: (context) => _CommitBasePicker(commits: session.commits),
-    );
-    if (!mounted || selected == null) return;
-    setState(() => _targetCommitId = selected);
-  }
+  /// 中文：判断输入的名称是否与现有标签重复。
+  /// English: Whether the entered name matches an existing tag.
+  bool get _nameExists =>
+      session.tags.any((tag) => tag.name == _nameController.text.trim());
 
+  /// 中文：判断当前模式的输入是否足以提交。
+  /// English: Whether the current mode has enough input to submit.
+  bool get _canSubmit => switch (_mode) {
+    TagDialogMode.create =>
+      _nameController.text.trim().isNotEmpty &&
+          !_nameExists &&
+          _targetCommitId != null &&
+          (!_pushTag || _remoteName != null),
+    TagDialogMode.delete =>
+      _deleteTagName != null && (!_deleteRemote || _deleteRemoteName != null),
+  };
+
+  /// 中文：校验并返回新标签的选项。
+  /// English: Validates and returns the options for the new tag.
   void _submitCreate() {
+    final objectId = _targetCommitId;
+    if (!_canSubmit || objectId == null) return;
     final name = _nameController.text.trim();
-    if (name.isEmpty ||
-        (_useSpecifiedCommit &&
-            !session.commits.any(
-              (commit) => commit.objectId == _targetCommitId,
-            ))) {
-      return;
-    }
     Navigator.of(context).pop(
-      _CreateTagDialogResult(
+      CreateTagDialogResult(
         GitCreateTagOptions(
           name: name,
-          objectId: _targetCommitId,
+          objectId: objectId,
           annotation: _annotated ? _annotationController.text : null,
           isAnnotated: _annotated,
           pushRemoteName: _pushTag ? _remoteName : null,
@@ -9174,7 +9146,7 @@ class _TagDialogState extends State<_TagDialog> {
     final name = _deleteTagName;
     if (name == null || (_deleteRemote && _deleteRemoteName == null)) return;
     Navigator.of(context).pop(
-      _DeleteTagDialogResult(
+      DeleteTagDialogResult(
         GitDeleteTagOptions(
           name: name,
           deleteRemoteName: _deleteRemote ? _deleteRemoteName : null,
@@ -9184,7 +9156,7 @@ class _TagDialogState extends State<_TagDialog> {
   }
 
   Widget _modeButton({
-    required _TagDialogMode mode,
+    required TagDialogMode mode,
     required IconData icon,
     required String label,
     required Color color,
@@ -9219,29 +9191,6 @@ class _TagDialogState extends State<_TagDialog> {
     );
   }
 
-  Widget _sourceRadio({required bool specified}) {
-    final selected = _useSpecifiedCommit == specified;
-    return InkWell(
-      onTap: () => setState(() => _useSpecifiedCommit = specified),
-      borderRadius: BorderRadius.circular(GitDesktopRadius.sm),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 2),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              selected ? GitDesktopIcons.radioOn : GitDesktopIcons.radioOff,
-              size: 18,
-              color: selected ? Theme.of(context).colorScheme.primary : null,
-            ),
-            const SizedBox(width: 5),
-            Text(specified ? '指定的提交' : '右键选择的提交'),
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget _remotePicker({
     required String? value,
     required ValueChanged<String?> onChanged,
@@ -9259,77 +9208,123 @@ class _TagDialogState extends State<_TagDialog> {
     onChanged: onChanged,
   );
 
+  /// 中文：构建添加标签表单。
+  /// English: Builds the add-tag form.
   Widget _buildCreate() {
-    final canSubmit =
-        _nameController.text.trim().isNotEmpty &&
-        (!_pushTag || _remoteName != null);
+    final theme = Theme.of(context);
+    final tokens = GitDesktopColors.of(context);
     return SingleChildScrollView(
       key: const ValueKey<String>('tag-dialog-create-view'),
-      padding: const EdgeInsets.fromLTRB(20, 14, 20, 10),
+      padding: const EdgeInsets.fromLTRB(
+        GitDesktopSpace.s24,
+        GitDesktopSpace.s16,
+        GitDesktopSpace.s24,
+        GitDesktopSpace.s8,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          TextField(
-            key: const ValueKey<String>('tag-dialog-name'),
-            controller: _nameController,
-            autofocus: true,
-            onChanged: (_) => setState(() {}),
-            decoration: const InputDecoration(
-              labelText: '标签名称',
-              hintText: '例如 v1.2.0',
-              border: OutlineInputBorder(),
-              isDense: true,
-            ),
-          ),
-          const SizedBox(height: 12),
-          Text('提交', style: Theme.of(context).textTheme.labelLarge),
-          const SizedBox(height: 3),
-          _sourceRadio(specified: false),
-          _sourceRadio(specified: true),
-          if (_useSpecifiedCommit)
-            Padding(
-              padding: const EdgeInsets.only(left: 23, top: 4),
-              child: OutlinedButton.icon(
-                onPressed: session.commits.isEmpty ? null : _chooseCommit,
-                icon: const Icon(GitDesktopIcons.commit, size: 16),
-                label: Text(
-                  _commitLabel(_targetCommitId),
-                  overflow: TextOverflow.ellipsis,
+          _RefDialogRow(
+            label: '标签名称：',
+            child: TextField(
+              key: const ValueKey<String>('tag-dialog-name'),
+              controller: _nameController,
+              autofocus: true,
+              onChanged: (_) => setState(() {}),
+              onSubmitted: (_) => _submitCreate(),
+              decoration: InputDecoration(
+                suffixIcon: session.tags.isEmpty
+                    ? null
+                    : PopupMenuButton<String>(
+                        key: const ValueKey<String>('tag-dialog-existing'),
+                        tooltip: '从现有标签名开始填写',
+                        padding: EdgeInsets.zero,
+                        icon: const Icon(GitDesktopIcons.chevronDown, size: 16),
+                        itemBuilder: (context) => [
+                          for (final tag in session.tags)
+                            PopupMenuItem(
+                              value: tag.name,
+                              child: Text(tag.name),
+                            ),
+                        ],
+                        onSelected: (name) => setState(
+                          () => _nameController.value = TextEditingValue(
+                            text: name,
+                            selection: TextSelection.collapsed(
+                              offset: name.length,
+                            ),
+                          ),
+                        ),
+                      ),
+                suffixIconConstraints: const BoxConstraints(
+                  maxHeight: GitDesktopSize.controlMd,
                 ),
               ),
-            )
-          else
-            Padding(
-              padding: const EdgeInsets.only(left: 23, top: 4),
+            ),
+          ),
+          if (_nameExists) ...[
+            const SizedBox(height: GitDesktopSpace.s4),
+            _RefDialogRow(
               child: Text(
-                _commitLabel(_targetCommitId),
-                style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                '标签 ${_nameController.text.trim()} 已存在。',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: tokens.danger,
                 ),
               ),
             ),
-          const SizedBox(height: 10),
-          CheckboxListTile(
-            value: _pushTag,
-            onChanged: session.remoteNames.isEmpty
-                ? null
-                : (value) => setState(() => _pushTag = value ?? false),
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            controlAffinity: ListTileControlAffinity.leading,
-            title: const Text('推送标签到远端'),
-            subtitle: session.remoteNames.isEmpty
-                ? const Text('当前仓库没有已配置的远端。')
-                : null,
-          ),
-          if (_pushTag)
-            Padding(
-              padding: const EdgeInsets.only(left: 32, bottom: 8),
-              child: _remotePicker(
-                value: _remoteName,
-                onChanged: (value) => setState(() => _remoteName = value),
-              ),
+          ],
+          const SizedBox(height: GitDesktopSpace.s8),
+          _RefDialogRow(
+            label: '提交：',
+            child: _CommitSourceField(
+              commits: session.commits,
+              specified: _useSpecifiedCommit,
+              objectId: _specifiedCommitId,
+              onChanged: (specified, objectId) => setState(() {
+                _useSpecifiedCommit = specified;
+                _specifiedCommitId = objectId;
+              }),
             ),
+          ),
+          const SizedBox(height: GitDesktopSpace.s8),
+          Row(
+            children: [
+              Expanded(
+                child: CheckboxListTile(
+                  key: const ValueKey<String>('tag-dialog-push'),
+                  value: _pushTag,
+                  onChanged: session.remoteNames.isEmpty
+                      ? null
+                      : (value) => setState(() => _pushTag = value ?? false),
+                  dense: true,
+                  horizontalTitleGap: GitDesktopSpace.s4,
+                  visualDensity: const VisualDensity(
+                    horizontal: -4,
+                    vertical: -4,
+                  ),
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  title: const Text('推送标签：'),
+                ),
+              ),
+              const SizedBox(width: GitDesktopSpace.s8),
+              Expanded(
+                flex: 2,
+                child: session.remoteNames.isEmpty
+                    ? Text(
+                        '当前仓库没有已配置的远端。',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: tokens.textMuted,
+                        ),
+                      )
+                    : _remotePicker(
+                        value: _remoteName,
+                        onChanged: (value) =>
+                            setState(() => _remoteName = value),
+                      ),
+              ),
+            ],
+          ),
           InkWell(
             key: const ValueKey<String>('tag-dialog-advanced'),
             onTap: () => setState(() => _showAdvanced = !_showAdvanced),
@@ -9354,6 +9349,8 @@ class _TagDialogState extends State<_TagDialog> {
               value: _annotated,
               onChanged: (value) => setState(() => _annotated = value ?? false),
               dense: true,
+              horizontalTitleGap: GitDesktopSpace.s4,
+              visualDensity: const VisualDensity(horizontal: -4, vertical: -4),
               contentPadding: EdgeInsets.zero,
               controlAffinity: ListTileControlAffinity.leading,
               title: const Text('创建附注标签'),
@@ -9371,27 +9368,20 @@ class _TagDialogState extends State<_TagDialog> {
                 ),
               ),
           ],
-          const SizedBox(height: 12),
-          Align(
-            alignment: Alignment.centerRight,
-            child: FilledButton.icon(
-              key: const ValueKey<String>('tag-dialog-create'),
-              onPressed: canSubmit ? _submitCreate : null,
-              icon: const Icon(GitDesktopIcons.tag, size: 17),
-              label: const Text('添加标签'),
-            ),
-          ),
         ],
       ),
     );
   }
 
   Widget _buildDelete() {
-    final canSubmit =
-        _deleteTagName != null && (!_deleteRemote || _deleteRemoteName != null);
     return SingleChildScrollView(
       key: const ValueKey<String>('tag-dialog-delete-view'),
-      padding: const EdgeInsets.fromLTRB(20, 14, 20, 10),
+      padding: const EdgeInsets.fromLTRB(
+        GitDesktopSpace.s24,
+        GitDesktopSpace.s16,
+        GitDesktopSpace.s24,
+        GitDesktopSpace.s8,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -9420,6 +9410,8 @@ class _TagDialogState extends State<_TagDialog> {
                 ? null
                 : (value) => setState(() => _deleteRemote = value ?? false),
             dense: true,
+            horizontalTitleGap: GitDesktopSpace.s4,
+            visualDensity: const VisualDensity(horizontal: -4, vertical: -4),
             contentPadding: EdgeInsets.zero,
             controlAffinity: ListTileControlAffinity.leading,
             title: const Text('同时删除远端标签'),
@@ -9438,20 +9430,6 @@ class _TagDialogState extends State<_TagDialog> {
                 : '删除本地标签不会删除远端同名标签。下一步会要求确认。',
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
               color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 14),
-          Align(
-            alignment: Alignment.centerRight,
-            child: FilledButton.icon(
-              key: const ValueKey<String>('tag-dialog-delete'),
-              onPressed: canSubmit ? _submitDelete : null,
-              style: FilledButton.styleFrom(
-                backgroundColor: Theme.of(context).colorScheme.error,
-                foregroundColor: Theme.of(context).colorScheme.onError,
-              ),
-              icon: const Icon(GitDesktopIcons.delete, size: 17),
-              label: const Text('删除标签'),
             ),
           ),
         ],
@@ -9480,21 +9458,21 @@ class _TagDialogState extends State<_TagDialog> {
               child: Row(
                 children: [
                   Text(
-                    _mode == _TagDialogMode.create ? '添加标签' : '删除标签',
+                    _mode == TagDialogMode.create ? '添加标签' : '删除标签',
                     style: Theme.of(context).textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w700,
                     ),
                   ),
                   const Spacer(),
                   _modeButton(
-                    mode: _TagDialogMode.create,
+                    mode: TagDialogMode.create,
                     icon: GitDesktopIcons.tag,
                     label: '添加标签',
                     color: colors.primary,
                   ),
                   const SizedBox(width: 3),
                   _modeButton(
-                    mode: _TagDialogMode.delete,
+                    mode: TagDialogMode.delete,
                     icon: GitDesktopIcons.delete,
                     label: '删除标签',
                     color: colors.error,
@@ -9505,24 +9483,280 @@ class _TagDialogState extends State<_TagDialog> {
             Flexible(
               child: AnimatedSwitcher(
                 duration: const Duration(milliseconds: 180),
-                child: _mode == _TagDialogMode.create
+                child: _mode == TagDialogMode.create
                     ? _buildCreate()
                     : _buildDelete(),
               ),
             ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-              child: Align(
-                alignment: Alignment.centerRight,
-                child: TextButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  child: const Text('取消'),
-                ),
+            _RefDialogActions(
+              submitKey: ValueKey<String>(
+                _mode == TagDialogMode.create
+                    ? 'tag-dialog-create'
+                    : 'tag-dialog-delete',
               ),
+              label: _mode == TagDialogMode.create ? '添加' : '删除标签',
+              destructive: _mode == TagDialogMode.delete,
+              onSubmit: !_canSubmit
+                  ? null
+                  : _mode == TagDialogMode.create
+                  ? _submitCreate
+                  : _submitDelete,
             ),
           ],
         ),
       ),
+    );
+  }
+}
+
+/// 中文：分支和标签面板共用的表单行，左侧标签右对齐；没有标签时内容仍与上一行对齐。
+/// English: Form row shared by the branch and tag panels with a right-aligned
+/// label; without a label the content still lines up with the row above.
+class _RefDialogRow extends StatelessWidget {
+  const _RefDialogRow({this.label, required this.child});
+
+  final String? label;
+  final Widget child;
+
+  /// 中文：构建标签列和内容列。
+  /// English: Builds the label and content columns.
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: MediaQuery.textScalerOf(context).scale(68),
+          child: label == null
+              ? null
+              : Padding(
+                  padding: const EdgeInsets.only(top: GitDesktopSpace.s4),
+                  child: Text(
+                    label!,
+                    textAlign: TextAlign.end,
+                    style: Theme.of(context).textTheme.bodyMedium,
+                  ),
+                ),
+        ),
+        const SizedBox(width: GitDesktopSpace.s8),
+        Expanded(child: child),
+      ],
+    );
+  }
+}
+
+/// 中文：分支和标签面板共用的底部按钮行，取消在左、确认在右。
+/// English: Footer shared by the branch and tag panels, with Cancel before the
+/// confirming button.
+class _RefDialogActions extends StatelessWidget {
+  const _RefDialogActions({
+    this.cancelKey,
+    required this.submitKey,
+    required this.label,
+    required this.destructive,
+    required this.onSubmit,
+  });
+
+  final Key? cancelKey;
+  final Key submitKey;
+  final String label;
+  final bool destructive;
+  final VoidCallback? onSubmit;
+
+  /// 中文：构建按钮行；删除操作使用危险色。
+  /// English: Builds the footer, using the danger color for deletions.
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        GitDesktopSpace.s24,
+        GitDesktopSpace.s8,
+        GitDesktopSpace.s24,
+        GitDesktopSpace.s16,
+      ),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: [
+          OutlinedButton(
+            key: cancelKey,
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('取消'),
+          ),
+          const SizedBox(width: GitDesktopSpace.s8),
+          FilledButton(
+            key: submitKey,
+            onPressed: onSubmit,
+            style: destructive
+                ? FilledButton.styleFrom(
+                    backgroundColor: colors.error,
+                    foregroundColor: colors.onError,
+                  )
+                : null,
+            child: Text(label),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 中文：选择工作副本父节点或指定提交。输入的 ID 必须唯一匹配一个已加载提交，
+/// 否则 [onChanged] 收到空 ID。
+///
+/// English: Chooses the working-copy parent or a specified commit. A typed ID
+/// must match exactly one loaded commit; otherwise [onChanged] receives null.
+class _CommitSourceField extends StatefulWidget {
+  const _CommitSourceField({
+    required this.commits,
+    required this.specified,
+    required this.objectId,
+    required this.onChanged,
+  });
+
+  final List<GitCommit> commits;
+  final bool specified;
+  final String? objectId;
+  final void Function(bool specified, String? objectId) onChanged;
+
+  @override
+  State<_CommitSourceField> createState() => _CommitSourceFieldState();
+}
+
+class _CommitSourceFieldState extends State<_CommitSourceField> {
+  late final _idController = TextEditingController(
+    text: widget.objectId == null ? '' : _shortId(widget.objectId!),
+  );
+
+  /// 中文：释放提交 ID 输入控制器。
+  /// English: Releases the commit ID input controller.
+  @override
+  void dispose() {
+    _idController.dispose();
+    super.dispose();
+  }
+
+  /// 中文：返回用于显示的短提交 ID。
+  /// English: Returns the short commit ID used for display.
+  String _shortId(String objectId) =>
+      objectId.length > 12 ? objectId.substring(0, 12) : objectId;
+
+  /// 中文：把至少 4 位的 ID 前缀解析为唯一的已加载提交。
+  /// English: Resolves an ID prefix of at least four characters to exactly one
+  /// loaded commit.
+  String? _resolve(String input) {
+    final prefix = input.trim().toLowerCase();
+    if (prefix.length < 4) return null;
+    final matches = widget.commits
+        .where((commit) => commit.objectId.startsWith(prefix))
+        .take(2)
+        .toList(growable: false);
+    return matches.length == 1 ? matches.single.objectId : null;
+  }
+
+  /// 中文：打开已加载提交的选择器，并切换到指定的提交。
+  /// English: Opens the loaded-commit picker and switches to the choice.
+  Future<void> _pick() async {
+    final selected = await showDialog<String>(
+      context: context,
+      builder: (context) => _CommitBasePicker(commits: widget.commits),
+    );
+    if (!mounted || selected == null) return;
+    _idController.text = _shortId(selected);
+    widget.onChanged(true, selected);
+  }
+
+  /// 中文：构建一个提交来源单选项。
+  /// English: Builds one commit-source radio option.
+  Widget _radio({required bool specified, required String label}) {
+    final selected = widget.specified == specified;
+    return Semantics(
+      inMutuallyExclusiveGroup: true,
+      checked: selected,
+      child: InkWell(
+        onTap: () => widget.onChanged(
+          specified,
+          specified ? _resolve(_idController.text) : null,
+        ),
+        borderRadius: BorderRadius.circular(GitDesktopRadius.sm),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: GitDesktopSpace.s4),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                selected ? GitDesktopIcons.radioOn : GitDesktopIcons.radioOff,
+                size: 18,
+                color: selected ? Theme.of(context).colorScheme.primary : null,
+              ),
+              const SizedBox(width: GitDesktopSpace.s4),
+              Text(label),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 中文：构建来源单选、提交 ID 输入和选择按钮，并提示匹配结果。
+  /// English: Builds the source radios, commit ID input and picker button, with
+  /// feedback about the match.
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = GitDesktopColors.of(context);
+    final matched = widget.commits
+        .where((commit) => commit.objectId == widget.objectId)
+        .firstOrNull;
+    final showsFeedback =
+        widget.specified && _idController.text.trim().isNotEmpty;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        _radio(specified: false, label: '工作副本父节点'),
+        _radio(specified: true, label: '指定的提交：'),
+        Padding(
+          padding: const EdgeInsets.only(left: 22),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Flexible(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 160),
+                      child: TextField(
+                        key: const ValueKey<String>('commit-source-id'),
+                        controller: _idController,
+                        onChanged: (value) =>
+                            widget.onChanged(true, _resolve(value)),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: GitDesktopSpace.s8),
+                  OutlinedButton(
+                    key: const ValueKey<String>('commit-source-pick'),
+                    onPressed: widget.commits.isEmpty ? null : _pick,
+                    child: const Text('选择…'),
+                  ),
+                ],
+              ),
+              if (showsFeedback)
+                Padding(
+                  padding: const EdgeInsets.only(top: GitDesktopSpace.s4),
+                  child: Text(
+                    matched?.subject ?? '请输入能唯一匹配已加载历史的提交 ID。',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: matched == null ? tokens.danger : tokens.textMuted,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }

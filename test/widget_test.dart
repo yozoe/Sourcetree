@@ -2319,6 +2319,139 @@ void main() {
     },
   );
 
+  for (final tagNames in const [
+    <String>[],
+    <String>['v1.0.0'],
+  ]) {
+    testWidgets('lists ${tagNames.length} tags between branches and remotes', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: RepositoryOverview(
+            data: RepositoryOverviewViewData.ready(
+              RepositoryViewData(
+                name: 'example',
+                path: '/tmp/example',
+                currentBranch: 'main',
+                refs: [
+                  const RepositoryRefViewData(
+                    id: 'refs/heads/topic',
+                    label: 'topic',
+                    kind: RepositoryRefKind.localBranch,
+                  ),
+                  const RepositoryRefViewData(
+                    id: 'remotes/origin',
+                    label: 'origin',
+                    kind: RepositoryRefKind.remote,
+                  ),
+                  for (final name in tagNames)
+                    RepositoryRefViewData(
+                      id: 'refs/tags/$name',
+                      label: name,
+                      kind: RepositoryRefKind.tag,
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      for (final (title, icon) in [
+        ('分支', GitDesktopIcons.branch),
+        ('标签', GitDesktopIcons.tag),
+        ('远端', GitDesktopIcons.remote),
+      ]) {
+        final header = find
+            .ancestor(of: find.text(title).last, matching: find.byType(Row))
+            .first;
+        expect(
+          find.descendant(of: header, matching: find.byIcon(icon)),
+          findsOneWidget,
+        );
+      }
+      final tagHeader = tester.getTopLeft(find.text('标签')).dy;
+      expect(tagHeader, greaterThan(tester.getTopLeft(find.text('topic')).dy));
+      expect(tagHeader, lessThan(tester.getTopLeft(find.text('远端')).dy));
+      for (final name in tagNames) {
+        final tag = tester.getTopLeft(find.text(name)).dy;
+        expect(tag, greaterThan(tagHeader));
+        expect(tag, lessThan(tester.getTopLeft(find.text('远端')).dy));
+      }
+    });
+  }
+
+  for (final disabled in [false, true]) {
+    testWidgets(
+      'branch and tag headers offer create items, disabled=$disabled',
+      (tester) async {
+        await tester.binding.setSurfaceSize(const Size(1280, 800));
+        addTearDown(() => tester.binding.setSurfaceSize(null));
+        const createActions = [
+          RepositoryAction.createBranch,
+          RepositoryAction.createTag,
+        ];
+        final actions = <RepositoryAction>[];
+        await tester.pumpWidget(
+          MaterialApp(
+            home: RepositoryOverview(
+              data: RepositoryOverviewViewData.ready(
+                RepositoryViewData(
+                  name: 'example',
+                  path: '/tmp/example',
+                  currentBranch: 'main',
+                  disabledActions: disabled ? createActions.toSet() : const {},
+                  refs: const [
+                    RepositoryRefViewData(
+                      id: 'refs/heads/topic',
+                      label: 'topic',
+                      kind: RepositoryRefKind.localBranch,
+                    ),
+                    RepositoryRefViewData(
+                      id: 'remotes/origin',
+                      label: 'origin',
+                      kind: RepositoryRefKind.remote,
+                    ),
+                  ],
+                ),
+              ),
+              callbacks: RepositoryOverviewCallbacks(onAction: actions.add),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        for (final (header, item) in [
+          (find.text('分支').last, '创建分支…'),
+          (find.text('标签'), '创建标签…'),
+        ]) {
+          await tester.tap(header, buttons: kSecondaryMouseButton);
+          await tester.pumpAndSettle();
+          expect(
+            find.byType(PopupMenuItem<RepositoryAction>),
+            findsNWidgets(2),
+          );
+          await tester.tap(find.text(item));
+          await tester.pumpAndSettle();
+          if (disabled) {
+            await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+            await tester.pumpAndSettle();
+          }
+        }
+        expect(actions, disabled ? isEmpty : createActions);
+
+        await tester.tap(find.text('远端'), buttons: kSecondaryMouseButton);
+        await tester.pumpAndSettle();
+        expect(find.text('创建分支…'), findsNothing);
+      },
+    );
+  }
+
   testWidgets('groups remote refs under origin and exposes remote actions', (
     tester,
   ) async {

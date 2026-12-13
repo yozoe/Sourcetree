@@ -68,7 +68,7 @@ Fetch 只更新远端跟踪引用，不改动本地分支和工作区。完成�
 | 工具栏“推送”（当前分支） | `pushUpstream`：`git push --porcelain [--set-upstream] -- <远端> refs/heads/<本地>:refs/heads/<远端分支>` |
 | 推送对话框（多个分支） | `pushBranches`：每个勾选的分支一个 `refs/heads/<本地>:refs/heads/<目标>`，可选 `--tags`；勾选“跟踪”的分支推送后再设置上游 |
 | 提交右键“推送到…” | `pushRevision`：只推送该提交及其祖先到指定远端分支 |
-| 标签右键“推送标签” | `pushTag`：`refs/tags/<标签>` |
+| “标签…”对话框，创建时勾选“推送标签” | `pushTag`：`refs/tags/<标签>` |
 
 所有推送都**不带**强制参数，远端拒绝非快进更新时直接报错，由用户先拉取。
 没有上游的分支首次推送时创建同名远端分支并设置上游。

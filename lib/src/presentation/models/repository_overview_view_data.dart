@@ -29,6 +29,7 @@ enum RepositoryAction {
   push,
   showOperationLog,
   createBranch,
+  createTag,
   mergeBranch,
   stash,
   commit,

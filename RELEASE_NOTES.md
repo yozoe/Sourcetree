@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- 右键左侧的“分支”或“标签”分组标题，可以创建分支或标签。两个弹窗改为更紧凑的布局：可以直接输入提交 ID，名称重复时会立即提示。
+  Right-click the Branches or Tags heading in the sidebar to create a branch or tag. Both dialogs have a tighter layout, accept a typed commit ID and flag names that already exist.
+- 左侧导航的“标签”移到“分支”和“远端”之间，没有标签时也会显示；分组标题前加上了对应图标。
+  Tags now sit between Branches and Remotes in the sidebar and stay visible when the repository has none. Sidebar headings now have icons.
 - 修复历史搜索隐藏当前提交时，“未提交的更改”下方的灰线悬空的问题；创建补丁窗口在有搜索词时也不再按过滤后的提交重新画图，连线与主窗口一致。
   Fix the workspace line dangling when a history search hides the current commit, and keep the Create Patch window's graph consistent with the main window while a search is active.
 - 恢复贮藏时如果无法还原原有的暂存状态，会提示所有改动已变为未暂存；选择“弹出”时贮藏会保留，不再连同暂存信息一起删除。

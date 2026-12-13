@@ -89,6 +89,135 @@ void main() {
     expect((result()! as GitPullOptions).remoteBranch, 'release');
   });
 
+  group('branch and tag panels', () {
+    final signature = GitSignature(
+      name: 'tester',
+      email: 'tester@example.invalid',
+      when: DateTime.utc(2026),
+    );
+    final head = 'a' * 40;
+    final older = 'abcd${'0' * 36}';
+    GitCommit commit(String objectId, String subject) => GitCommit(
+      objectId: objectId,
+      parentIds: const [],
+      author: signature,
+      committer: signature,
+      subject: subject,
+      body: '',
+    );
+    final session = RepositorySessionState(
+      phase: RepositorySessionPhase.ready,
+      status: GitStatusSnapshot(
+        branch: GitBranchStatus(objectId: head, head: 'main'),
+        entries: const [],
+      ),
+      localBranches: [GitLocalBranch(name: 'main', objectId: head)],
+      remoteNames: const ['origin', 'mirror'],
+      tags: [
+        GitTag(
+          name: 'v1',
+          targetObjectId: older,
+          targetObjectType: 'commit',
+          isAnnotated: false,
+        ),
+      ],
+      commits: [commit(head, 'Head commit'), commit(older, 'Older commit')],
+    );
+    Finder key(String value) => find.byKey(ValueKey<String>(value));
+    bool enabled(WidgetTester tester, String value) =>
+        tester.widget<FilledButton>(key(value)).onPressed != null;
+    Future<void> type(WidgetTester tester, String field, String text) async {
+      await tester.enterText(key(field), text);
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('creates a branch from the working-copy parent', (
+      tester,
+    ) async {
+      final result = await show(tester, BranchManagerDialog(session: session));
+      expect(enabled(tester, 'branch-manager-create'), isFalse);
+      await type(tester, 'branch-manager-name', 'main');
+      expect(find.text('分支 main 已存在。'), findsOneWidget);
+      expect(enabled(tester, 'branch-manager-create'), isFalse);
+
+      await type(tester, 'branch-manager-name', 'topic');
+      await tester.tap(key('branch-manager-create'));
+      await tester.pumpAndSettle();
+      final created = result()! as BranchManagerResult;
+      expect(created.branchName, 'topic');
+      expect(created.sourceCommitId, isNull);
+      expect(created.checkout, isTrue);
+    });
+
+    testWidgets('resolves a typed commit id for a new branch', (tester) async {
+      final result = await show(tester, BranchManagerDialog(session: session));
+      await type(tester, 'branch-manager-name', 'topic');
+      await type(tester, 'commit-source-id', 'beef');
+      expect(enabled(tester, 'branch-manager-create'), isFalse);
+      await type(tester, 'commit-source-id', 'ABCD');
+      expect(find.text('Older commit'), findsOneWidget);
+      await tester.tap(key('branch-manager-create'));
+      await tester.pumpAndSettle();
+      expect((result()! as BranchManagerResult).sourceCommitId, older);
+    });
+
+    testWidgets('tags the working-copy parent by default', (tester) async {
+      final result = await show(tester, TagDialog(session: session));
+      await type(tester, 'tag-dialog-name', 'v1');
+      expect(find.text('标签 v1 已存在。'), findsOneWidget);
+      expect(enabled(tester, 'tag-dialog-create'), isFalse);
+
+      await type(tester, 'tag-dialog-name', 'v2');
+      await tester.tap(key('tag-dialog-push'));
+      await tester.pumpAndSettle();
+      await tester.tap(key('tag-dialog-create'));
+      await tester.pumpAndSettle();
+      final options = (result()! as CreateTagDialogResult).options;
+      expect(options.name, 'v2');
+      expect(options.objectId, head);
+      expect(options.pushRemoteName, 'origin');
+    });
+
+    testWidgets('preselects the commit a tag was requested for', (
+      tester,
+    ) async {
+      final result = await show(
+        tester,
+        TagDialog(session: session, initialCommitId: older),
+      );
+      await type(tester, 'tag-dialog-name', 'v2');
+      await tester.tap(key('tag-dialog-create'));
+      await tester.pumpAndSettle();
+      final options = (result()! as CreateTagDialogResult).options;
+      expect(options.objectId, older);
+      expect(options.pushRemoteName, isNull);
+    });
+
+    for (final (name, dialog) in [
+      ('branch', BranchManagerDialog(session: session)),
+      ('tag', TagDialog(session: session)),
+    ]) {
+      testWidgets('$name panel fits a small window with large text', (
+        tester,
+      ) async {
+        await show(
+          tester,
+          MediaQuery(
+            data: const MediaQueryData(
+              size: Size(420, 420),
+              textScaler: TextScaler.linear(1.5),
+            ),
+            child: Center(
+              child: SizedBox(width: 420, height: 420, child: dialog),
+            ),
+          ),
+        );
+        expect(tester.takeException(), isNull);
+        expect(find.text('取消'), findsOneWidget);
+      });
+    }
+  });
+
   testWidgets('interactive rebase drops a commit exactly where requested', (
     tester,
   ) async {

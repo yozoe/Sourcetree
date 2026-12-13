@@ -80,6 +80,32 @@ void main() {
     expect(state().isPushRunning, isFalse);
   });
 
+  test('tags HEAD when it is older than the loaded history', () async {
+    final head = await git(['rev-parse', 'HEAD']);
+    var tip = head;
+    for (var index = 0; index < 102; index++) {
+      tip = await git([
+        'commit-tree',
+        '-p',
+        tip,
+        '-m',
+        'Newer $index',
+        'HEAD^{tree}',
+      ]);
+    }
+    await fixture.runGit(['branch', 'newer', tip]);
+    await open();
+    expect(state().commits.any((commit) => commit.objectId == head), isFalse);
+
+    expect(
+      await controller.createTag(
+        GitCreateTagOptions(name: 'v1', objectId: head),
+      ),
+      isTrue,
+    );
+    expect(await git(['rev-parse', 'v1']), head);
+  });
+
   test('writes remote tags and branches and clears push progress', () async {
     final origin = await fixture.createBareOrigin();
     await fixture.runGit(['push', 'origin', 'main', 'main:topic']);

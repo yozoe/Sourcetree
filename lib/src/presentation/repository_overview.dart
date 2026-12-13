@@ -422,6 +422,7 @@ class _RepositoryOverviewState extends State<RepositoryOverview> {
             onSelected: _selectReference,
             onActivated: _activateReference,
             onContextAction: widget.callbacks.onRefContextAction,
+            onAction: widget.callbacks.onAction,
           ),
         ),
         _ResizeDivider(
@@ -550,6 +551,7 @@ class _RepositoryOverviewState extends State<RepositoryOverview> {
             onSelected: _selectReference,
             onActivated: _activateReference,
             onContextAction: widget.callbacks.onRefContextAction,
+            onAction: widget.callbacks.onAction,
           ),
         ),
         _ResizeDivider(
@@ -643,6 +645,7 @@ class _RepositoryOverviewState extends State<RepositoryOverview> {
         onSelected: _selectReference,
         onActivated: _activateReference,
         onContextAction: widget.callbacks.onRefContextAction,
+        onAction: widget.callbacks.onAction,
       ),
       _CompactPane.history => _HistoryPane(
         repository: repository,
@@ -1243,6 +1246,7 @@ class _RefsNavigation extends StatelessWidget {
     required this.onSelected,
     required this.onActivated,
     required this.onContextAction,
+    required this.onAction,
   });
 
   final RepositoryViewData repository;
@@ -1250,6 +1254,34 @@ class _RefsNavigation extends StatelessWidget {
   final RepositoryRefCallback? onSelected;
   final RepositoryRefCallback? onActivated;
   final RepositoryRefContextActionCallback? onContextAction;
+  final RepositoryActionCallback? onAction;
+
+  /// 中文：返回“分支”和“标签”分组标题共用的新建菜单项，并沿用仓库的禁用状态。
+  /// English: Returns the create items shared by the branch and tag headers,
+  /// honoring the repository's disabled actions.
+  List<_SectionMenuItem> _createItemsFor(RepositoryRefKind kind) {
+    if (kind != RepositoryRefKind.localBranch &&
+        kind != RepositoryRefKind.tag) {
+      return const [];
+    }
+    bool enabled(RepositoryAction action) =>
+        !repository.blocksRepositoryMutations &&
+        !repository.disabledActions.contains(action);
+    return [
+      _SectionMenuItem(
+        action: RepositoryAction.createBranch,
+        label: '创建分支…',
+        icon: GitDesktopIcons.branch,
+        enabled: enabled(RepositoryAction.createBranch),
+      ),
+      _SectionMenuItem(
+        action: RepositoryAction.createTag,
+        label: '创建标签…',
+        icon: GitDesktopIcons.tag,
+        enabled: enabled(RepositoryAction.createTag),
+      ),
+    ];
+  }
 
   /// 中文：构建当前组件的界面。
   /// English: Builds the current component UI.
@@ -1281,18 +1313,31 @@ class _RefsNavigation extends StatelessWidget {
           const SliverToBoxAdapter(
             child: _PaneHeader(title: '仓库', icon: GitDesktopIcons.folderOpen),
           ),
-          for (final RepositoryRefKind kind in RepositoryRefKind.values)
-            if ((kind == RepositoryRefKind.localBranch
-                    ? localBranchNodes.isNotEmpty
-                    : kind == RepositoryRefKind.remote
-                    ? remoteTiles.isNotEmpty
-                    : sections[kind]!.isNotEmpty) &&
-                kind != RepositoryRefKind.stash &&
-                kind != RepositoryRefKind.remoteBranch) ...[
+          // Tags sit between branches and remotes and stay listed while empty,
+          // so the section is discoverable before the first tag exists.
+          for (final RepositoryRefKind kind in const [
+            RepositoryRefKind.workspace,
+            RepositoryRefKind.localBranch,
+            RepositoryRefKind.tag,
+            RepositoryRefKind.remote,
+          ])
+            if (kind == RepositoryRefKind.localBranch
+                ? localBranchNodes.isNotEmpty
+                : kind == RepositoryRefKind.remote
+                ? remoteTiles.isNotEmpty
+                : kind == RepositoryRefKind.tag
+                ? repository.refs.isNotEmpty
+                : sections[kind]!.isNotEmpty) ...[
               SliverToBoxAdapter(
                 child: _SectionHeader(
                   title: _refKindLabel(kind),
+                  // Workspace rows already use the workspace glyph.
+                  icon: kind == RepositoryRefKind.workspace
+                      ? GitDesktopIcons.repository
+                      : _refKindIcon(kind),
                   count: sections[kind]!.length,
+                  menuItems: _createItemsFor(kind),
+                  onAction: onAction,
                 ),
               ),
               SliverList.builder(
@@ -1306,7 +1351,11 @@ class _RefsNavigation extends StatelessWidget {
                     ? _buildLocalBranchTile(localBranchNodes[index], tokens)
                     : kind == RepositoryRefKind.remote
                     ? remoteTiles[index]
-                    : _buildRefTile(sections[kind]![index], tokens: tokens),
+                    : _buildRefTile(
+                        sections[kind]![index],
+                        tokens: tokens,
+                        showIcon: kind != RepositoryRefKind.tag,
+                      ),
               ),
             ],
           if (sections[RepositoryRefKind.stash]!.isNotEmpty)
@@ -6740,22 +6789,106 @@ class _PaneHeader extends StatelessWidget {
   }
 }
 
+final class _SectionMenuItem {
+  const _SectionMenuItem({
+    required this.action,
+    required this.label,
+    required this.icon,
+    required this.enabled,
+  });
+
+  final RepositoryAction action;
+  final String label;
+  final IconData icon;
+  final bool enabled;
+}
+
 class _SectionHeader extends StatelessWidget {
-  const _SectionHeader({required this.title, required this.count});
+  const _SectionHeader({
+    required this.title,
+    required this.icon,
+    required this.count,
+    this.menuItems = const [],
+    this.onAction,
+  });
 
   final String title;
+  final IconData icon;
   final int count;
+  final List<_SectionMenuItem> menuItems;
+  final RepositoryActionCallback? onAction;
 
-  /// 中文：构建当前组件的界面。
-  /// English: Builds the current component UI.
+  /// 中文：在指定位置显示分组菜单，并把所选操作交给应用层。
+  /// English: Shows the section menu at a position and forwards the selection
+  /// to the application layer.
+  Future<void> _showContextMenu(BuildContext context, Offset position) async {
+    final overlay =
+        Overlay.of(context).context.findRenderObject()! as RenderBox;
+    final selection = await showMenu<RepositoryAction>(
+      context: context,
+      position: RelativeRect.fromRect(
+        position & const Size(1, 1),
+        Offset.zero & overlay.size,
+      ),
+      items: [
+        for (final item in menuItems)
+          PopupMenuItem<RepositoryAction>(
+            value: item.action,
+            enabled: item.enabled,
+            child: Row(
+              children: [
+                Icon(item.icon, size: 18),
+                const SizedBox(width: 10),
+                Text(item.label),
+              ],
+            ),
+          ),
+      ],
+    );
+    if (selection != null) onAction?.call(selection);
+  }
+
+  /// 中文：构建分组标题；有菜单项时支持右键、长按和键盘打开菜单。
+  /// English: Builds the section title; when it has menu items, a right click,
+  /// long press or keyboard shortcut opens the menu.
   @override
   Widget build(BuildContext context) {
+    final header = _buildHeader(context);
+    if (menuItems.isEmpty || onAction == null) return header;
+    void openAtCenter() =>
+        unawaited(_showContextMenu(context, _globalCenter(context)));
+    return CallbackShortcuts(
+      bindings: <ShortcutActivator, VoidCallback>{
+        const SingleActivator(LogicalKeyboardKey.f10, shift: true):
+            openAtCenter,
+        const SingleActivator(LogicalKeyboardKey.contextMenu): openAtCenter,
+      },
+      child: InkWell(
+        mouseCursor: SystemMouseCursors.basic,
+        hoverColor: Colors.transparent,
+        onLongPress: openAtCenter,
+        onSecondaryTapDown: (details) =>
+            unawaited(_showContextMenu(context, details.globalPosition)),
+        child: header,
+      ),
+    );
+  }
+
+  /// 中文：构建分组图标、名称和数量。
+  /// English: Builds the section icon, name and item count.
+  Widget _buildHeader(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme colors = theme.colorScheme;
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 12, 8, 4),
       child: Row(
         children: [
+          Icon(
+            icon,
+            size: GitDesktopSize.iconSm,
+            color: colors.onSurfaceVariant,
+          ),
+          const SizedBox(width: GitDesktopSpace.s6),
           Expanded(
             child: Text(
               title.toUpperCase(),

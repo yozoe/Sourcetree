@@ -267,6 +267,7 @@ RepositoryViewData? _mapRepository(RepositorySessionState state) {
       RepositoryAction.pull,
       RepositoryAction.push,
       RepositoryAction.createBranch,
+      RepositoryAction.createTag,
       RepositoryAction.mergeBranch,
       RepositoryAction.stash,
       RepositoryAction.commit,
@@ -287,6 +288,7 @@ RepositoryViewData? _mapRepository(RepositorySessionState state) {
       RepositoryAction.pull,
       RepositoryAction.push,
       RepositoryAction.createBranch,
+      RepositoryAction.createTag,
       RepositoryAction.mergeBranch,
       RepositoryAction.stash,
       RepositoryAction.commit,
@@ -327,7 +329,10 @@ RepositoryViewData? _mapRepository(RepositorySessionState state) {
     disabledActions.add(RepositoryAction.push);
   }
   if (branch.isUnborn || state.phase == RepositorySessionPhase.loading) {
-    disabledActions.add(RepositoryAction.createBranch);
+    disabledActions.addAll(const [
+      RepositoryAction.createBranch,
+      RepositoryAction.createTag,
+    ]);
   }
   if (branch.isUnborn ||
       branch.head == null ||
