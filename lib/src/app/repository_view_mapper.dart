@@ -420,6 +420,7 @@ RepositoryViewData? _mapRepository(RepositorySessionState state) {
           id: 'remotes/$remoteName',
           label: remoteName,
           kind: RepositoryRefKind.remote,
+          secondaryLabel: state.remoteUrls[remoteName],
           isSelected: state.selectedRefId == 'remotes/$remoteName',
           childCount: state.remoteBranches
               .where(

@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- 鼠标停在左侧的远端名称上会显示它的地址，右键可复制远端地址；地址中的密码和令牌会先去除。
+  Hover a remote in the sidebar to see its URL, or right-click to copy it. Passwords and tokens are removed first.
 - 右键左侧的“分支”或“标签”分组标题，可以创建分支或标签。两个弹窗改为更紧凑的布局：可以直接输入提交 ID，名称重复时会立即提示。
   Right-click the Branches or Tags heading in the sidebar to create a branch or tag. Both dialogs have a tighter layout, accept a typed commit ID and flag names that already exist.
 - 左侧导航的“标签”移到“分支”和“远端”之间，没有标签时也会显示；分组标题前加上了对应图标。

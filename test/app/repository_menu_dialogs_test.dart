@@ -1,4 +1,6 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:git_desktop/src/app/git_desktop_app.dart';
@@ -400,6 +402,61 @@ void main() {
       expect(
         container.read(repositorySessionProvider).operationState,
         operation,
+      );
+    });
+  }
+
+  for (final clipboardWorks in [true, false]) {
+    testWidgets('copies a remote URL, clipboard works: $clipboardWorks', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      String? copied;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          if (!clipboardWorks) throw PlatformException(code: 'unavailable');
+          copied = (call.arguments as Map)['text'] as String?;
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const GitDesktopApp(isWorkspaceWindow: true),
+        ),
+      );
+      late GitTestRepository repository;
+      await tester.runAsync(() async {
+        repository = await GitTestRepository.create();
+        await repository.runGit([
+          'remote',
+          'add',
+          'origin',
+          'https://alice:secret@example.invalid/a.git',
+        ]);
+        await container
+            .read(repositorySessionProvider.notifier)
+            .openRepository(repository.workingDirectory.path);
+      });
+      addTearDown(() => tester.runAsync(repository.dispose));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('origin'), buttons: kSecondaryMouseButton);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('复制远端地址'));
+      await tester.pumpAndSettle();
+
+      expect(copied, clipboardWorks ? 'https://example.invalid/a.git' : null);
+      expect(
+        find.text(clipboardWorks ? '已复制 origin 的地址。' : '无法复制 origin 的地址，请重试。'),
+        findsOneWidget,
       );
     });
   }

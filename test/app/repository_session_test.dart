@@ -5472,6 +5472,25 @@ while true; do sleep 1; done
     expect(await controller.fetchOrigin(), isFalse);
   });
 
+  test('treats a push-only origin as a configured remote', () async {
+    final repository = await GitTestRepository.create();
+    addTearDown(repository.dispose);
+    await repository.runGit([
+      'config',
+      'remote.origin.pushurl',
+      'https://example.invalid/repository.git',
+    ]);
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    await container
+        .read(repositorySessionProvider.notifier)
+        .openRepository(repository.workingDirectory.path);
+
+    final session = container.read(repositorySessionProvider);
+    expect(session.hasOriginRemote, isTrue);
+    expect(session.remoteUrls, isEmpty);
+  });
+
   test('supports an explicitly selected remote without origin', () async {
     final repository = await GitTestRepository.create();
     addTearDown(repository.dispose);
@@ -5524,6 +5543,19 @@ while true; do sleep 1; done
         'origin',
         'https://alice:secret@example.invalid/repository.git',
       ]);
+      await repository.runGit([
+        'remote',
+        'add',
+        'mirror',
+        'git@example.invalid:team/repository.git',
+      ]);
+      await repository.runGit([
+        'remote',
+        'set-url',
+        '--push',
+        'mirror',
+        'git@push.invalid:team/repository.git',
+      ]);
 
       final container = ProviderContainer();
       addTearDown(container.dispose);
@@ -5535,6 +5567,10 @@ while true; do sleep 1; done
         container.read(repositorySessionProvider).originUrl,
         'https://***@example.invalid/repository.git',
       );
+      expect(container.read(repositorySessionProvider).remoteUrls, {
+        'origin': 'https://example.invalid/repository.git',
+        'mirror': 'git@example.invalid:team/repository.git',
+      });
     },
   );
 

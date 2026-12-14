@@ -1721,6 +1721,12 @@ class _RefsNavigation extends StatelessWidget {
           enabled: canPush,
         ),
         _RefContextMenuItem(
+          action: RepositoryRefContextAction.copyRemoteUrl,
+          label: '复制远端地址',
+          icon: GitDesktopIcons.remote,
+          enabled: ref.secondaryLabel != null,
+        ),
+        _RefContextMenuItem(
           action: RepositoryRefContextAction.removeRemote,
           label: '移除 ${ref.label}',
           icon: GitDesktopIcons.removeCircle,
@@ -2012,45 +2018,50 @@ class _RemoteDirectoryTileState extends State<_RemoteDirectoryTile> {
           expanded: _isExpanded,
           selected: isSelected,
           label: '远端 ${widget.remote.label}',
-          child: GestureDetector(
-            onLongPressStart: (details) =>
-                unawaited(_showContextMenu(context, details.globalPosition)),
-            child: InkWell(
-              onTap: _toggleExpanded,
-              onSecondaryTapDown: (details) =>
+          child: Tooltip(
+            message: widget.remote.secondaryLabel ?? widget.remote.label,
+            waitDuration: const Duration(milliseconds: 650),
+            child: GestureDetector(
+              onLongPressStart: (details) =>
                   unawaited(_showContextMenu(context, details.globalPosition)),
-              child: Container(
-                height: _scaledDenseHeight(context, GitDesktopSize.rowList),
-                padding: const EdgeInsets.only(left: 14, right: 8),
-                color: isSelected
-                    ? ListTileTheme.of(context).selectedTileColor
-                    : null,
-                child: Row(
-                  children: [
-                    Icon(
-                      _isExpanded
-                          ? GitDesktopIcons.chevronDown
-                          : GitDesktopIcons.chevronRight,
-                      size: 16,
-                      color: isSelected
-                          ? colors.onSecondaryContainer
-                          : colors.onSurfaceVariant,
-                    ),
-                    const SizedBox(width: 5),
-                    Expanded(
-                      child: Text(
-                        widget.remote.label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          fontWeight: FontWeight.w600,
-                          color: isSelected
-                              ? colors.onSecondaryContainer
-                              : null,
+              child: InkWell(
+                onTap: _toggleExpanded,
+                onSecondaryTapDown: (details) => unawaited(
+                  _showContextMenu(context, details.globalPosition),
+                ),
+                child: Container(
+                  height: _scaledDenseHeight(context, GitDesktopSize.rowList),
+                  padding: const EdgeInsets.only(left: 14, right: 8),
+                  color: isSelected
+                      ? ListTileTheme.of(context).selectedTileColor
+                      : null,
+                  child: Row(
+                    children: [
+                      Icon(
+                        _isExpanded
+                            ? GitDesktopIcons.chevronDown
+                            : GitDesktopIcons.chevronRight,
+                        size: 16,
+                        color: isSelected
+                            ? colors.onSecondaryContainer
+                            : colors.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 5),
+                      Expanded(
+                        child: Text(
+                          widget.remote.label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            fontWeight: FontWeight.w600,
+                            color: isSelected
+                                ? colors.onSecondaryContainer
+                                : null,
+                          ),
                         ),
                       ),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),

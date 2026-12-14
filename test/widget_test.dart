@@ -2473,6 +2473,7 @@ void main() {
                   id: 'remotes/origin',
                   label: 'origin',
                   kind: RepositoryRefKind.remote,
+                  secondaryLabel: 'git@example.test:team/a.git',
                 ),
                 RepositoryRefViewData(
                   id: 'refs/remotes/origin/HEAD',
@@ -2504,6 +2505,8 @@ void main() {
     expect(find.text('main'), findsWidgets);
     expect(find.text('origin/main'), findsNothing);
 
+    expect(find.byTooltip('git@example.test:team/a.git'), findsOneWidget);
+
     final gesture = await tester.startGesture(
       tester.getCenter(find.text('origin')),
       kind: PointerDeviceKind.mouse,
@@ -2516,6 +2519,7 @@ void main() {
       '从 origin 获取',
       '从 origin 拉取…',
       '推送到 origin…',
+      '复制远端地址',
       '移除 origin',
     ]) {
       expect(find.text(label), findsOneWidget);

@@ -64,4 +64,29 @@ Cookie: session=cookie-secret
       expect(redacted, isNot(contains(secret)));
     }
   });
+
+  for (final (url, expected) in const [
+    ('https://token@example.test/a.git', 'https://example.test/a.git'),
+    ('https://u:p@ss@example.test/a.git', 'https://example.test/a.git'),
+    ('ssh://git@example.test:22/a.git', 'ssh://git@example.test:22/a.git'),
+    ('ssh://git:pw@example.test/a.git', 'ssh://git@example.test/a.git'),
+    ('git@example.test:team/a.git', 'git@example.test:team/a.git'),
+    ('user:pw@example.test:team/a.git', 'user@example.test:team/a.git'),
+    ('https://example.test/a?token=pw', 'https://example.test/a?token=***'),
+    ('/srv/git/a.git', '/srv/git/a.git'),
+    ('host:team@x/a.git', 'host:team@x/a.git'),
+    ('user:p@ss@example.test:a.git', 'user@example.test:a.git'),
+    ('user:pw@[::1]:a.git', 'user@[::1]:a.git'),
+    ('file:///Users/me/C#/a.git', 'file:///Users/me/C#/a.git'),
+    ('https://example.test:8443/a@b.git', 'https://example.test:8443/a@b.git'),
+    ('https://[::1]:8443/a@b.git', 'https://[::1]:8443/a@b.git'),
+    ('ext::https://u:pw@example.test/a', 'ext::https://example.test/a'),
+    ('https://u:p/ss@example.test/a.git', null),
+    ('https://u:p#ss/x@example.test/a.git', null),
+    ('ssh://u:p/ss@example.test/a.git', null),
+  ]) {
+    test('turns $url into ${expected ?? 'no address'}', () {
+      expect(credentialFreeGitRemoteUrl(url), expected);
+    });
+  }
 }

@@ -1227,6 +1227,32 @@ final class GitRepositoryReader {
     return List<String>.unmodifiable(names);
   }
 
+  /// 中文：一次读取全部远端的拉取地址，键为远端名称；结果未脱敏，显示前须处理凭据。
+  ///
+  /// English: Reads every remote's fetch URL in one command, keyed by remote
+  /// name. Values are not redacted, so callers must handle credentials.
+  Future<Map<String, String>> readRemoteUrls(GitRepository repository) async {
+    final result = await runner.run(
+      GitInvocation(
+        arguments: const ['--no-pager', 'remote', '--verbose'],
+        workingDirectory: repository.commandDirectory,
+        outputLimit: const GitOutputLimit(
+          stdoutBytes: 1024 * 1024,
+          stderrBytes: 256 * 1024,
+        ),
+      ),
+    );
+    result.throwIfFailed(operation: 'Reading remote URLs');
+    final urls = <String, String>{};
+    // Partial clones append a filter such as "[blob:none]" after "(fetch)".
+    final fetchLine = RegExp(r'^([^\t]+)\t(.+) \(fetch\)(?: \[[^\]]*\])?$');
+    for (final line in result.stdoutText.split('\n')) {
+      final match = fetchLine.firstMatch(line);
+      if (match != null) urls.putIfAbsent(match[1]!, () => match[2]!);
+    }
+    return Map<String, String>.unmodifiable(urls);
+  }
+
   /// Reads a configured remote's fetch URL, returning null when it is absent.
   /// 中文：读取远端的拉取地址；远端不存在时返回 null。
   Future<String?> readRemoteUrl(

@@ -3671,6 +3671,8 @@ class _RepositoryWorkspaceScreenState
         if (reference.kind == RepositoryRefKind.remote) {
           unawaited(_confirmRemoveRemote(reference.label));
         }
+      case RepositoryRefContextAction.copyRemoteUrl:
+        unawaited(_copyRemoteUrl(reference.label));
       case RepositoryRefContextAction.refresh:
         _handleAction(RepositoryAction.refresh);
       case RepositoryRefContextAction.checkout:
@@ -3900,6 +3902,25 @@ class _RepositoryWorkspaceScreenState
         ),
         duration: const Duration(seconds: 3),
       ),
+    );
+  }
+
+  /// 中文：复制已去除凭据的远端地址，并提示结果；剪贴板不可用时说明失败。
+  /// English: Copies the credential-free remote URL and reports the outcome,
+  /// including when the clipboard is unavailable.
+  Future<void> _copyRemoteUrl(String remoteName) async {
+    final url = ref.read(repositorySessionProvider).remoteUrls[remoteName];
+    if (url == null) return;
+    String message;
+    try {
+      await Clipboard.setData(ClipboardData(text: url));
+      message = '已复制 $remoteName 的地址。';
+    } on Object {
+      message = '无法复制 $remoteName 的地址，请重试。';
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message), duration: const Duration(seconds: 2)),
     );
   }
 

@@ -52,6 +52,7 @@ enum RepositoryRefContextAction {
   pullCurrentBranch,
   pushCurrentBranch,
   removeRemote,
+  copyRemoteUrl,
   refresh,
   checkout,
   mergeIntoCurrent,

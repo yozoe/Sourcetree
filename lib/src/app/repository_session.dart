@@ -298,6 +298,7 @@ final class RepositorySessionState {
     this.operationState = GitRepositoryOperationState.none,
     this.localBranches = const [],
     this.remoteNames = const [],
+    this.remoteUrls = const {},
     this.remoteBranches = const [],
     this.tags = const [],
     this.stashes = const [],
@@ -345,6 +346,13 @@ final class RepositorySessionState {
   final GitRepositoryOperationState operationState;
   final List<GitLocalBranch> localBranches;
   final List<String> remoteNames;
+
+  /// 中文：各远端的拉取地址，已去除凭据，可直接显示和复制；没有拉取地址或无法可靠
+  /// 去除凭据的远端不在其中。
+  /// English: Fetch URL per remote, stripped of credentials for display and
+  /// copying. Remotes without a fetch URL, or whose credentials cannot be
+  /// removed reliably, are omitted.
+  final Map<String, String> remoteUrls;
   final List<GitRemoteBranch> remoteBranches;
   final List<GitTag> tags;
   final List<GitStashEntry> stashes;
@@ -414,6 +422,7 @@ final class RepositorySessionState {
     GitRepositoryOperationState? operationState,
     List<GitLocalBranch>? localBranches,
     List<String>? remoteNames,
+    Map<String, String>? remoteUrls,
     List<GitRemoteBranch>? remoteBranches,
     List<GitTag>? tags,
     List<GitStashEntry>? stashes,
@@ -465,6 +474,7 @@ final class RepositorySessionState {
       operationState: operationState ?? this.operationState,
       localBranches: localBranches ?? this.localBranches,
       remoteNames: remoteNames ?? this.remoteNames,
+      remoteUrls: remoteUrls ?? this.remoteUrls,
       remoteBranches: remoteBranches ?? this.remoteBranches,
       tags: tags ?? this.tags,
       stashes: stashes ?? this.stashes,
@@ -1160,7 +1170,7 @@ final class RepositorySessionController
 
       final results = await Future.wait<Object?>([
         _reader.readStatus(repository),
-        _reader.readRemoteUrl(repository),
+        _reader.readRemoteUrls(repository),
         _reader.readOperationState(repository),
         _reader.readLocalBranches(repository),
         _reader.readRemoteNames(repository),
@@ -1184,14 +1194,16 @@ final class RepositorySessionController
       }
 
       final status = results[0] as GitStatusSnapshot;
-      final rawOriginUrl = results[1] as String?;
+      final rawRemoteUrls = results[1] as Map<String, String>;
+      final rawOriginUrl = rawRemoteUrls['origin'];
       final originUrl = rawOriginUrl == null
           ? null
           : _redactSensitiveText(rawOriginUrl);
-      final hasOriginRemote = rawOriginUrl != null;
       final operationState = results[2] as GitRepositoryOperationState;
       final localBranches = results[3] as List<GitLocalBranch>;
       final remoteNames = results[4] as List<String>;
+      // A push-only origin has no fetch URL but is still a usable remote.
+      final hasOriginRemote = remoteNames.contains('origin');
       final remoteBranches = results[5] as List<GitRemoteBranch>;
       final tags = results[6] as List<GitTag>;
       final stashes = results[7] as List<GitStashEntry>;
@@ -1223,6 +1235,10 @@ final class RepositorySessionController
         operationState: operationState,
         localBranches: localBranches,
         remoteNames: remoteNames,
+        remoteUrls: {
+          for (final MapEntry(:key, :value) in rawRemoteUrls.entries)
+            key: ?credentialFreeGitRemoteUrl(value),
+        },
         remoteBranches: remoteBranches,
         tags: tags,
         stashes: stashes,
