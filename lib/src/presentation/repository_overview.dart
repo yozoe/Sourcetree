@@ -61,6 +61,7 @@ final class RepositoryOverviewCallbacks {
     this.onAction,
     this.onSearchChanged,
     this.onLoadMoreHistory,
+    this.onHistoryScopeChanged,
     this.onRefSelected,
     this.onRefActivated,
     this.onRefContextAction,
@@ -94,6 +95,7 @@ final class RepositoryOverviewCallbacks {
   final RepositoryActionCallback? onAction;
   final ValueChanged<String>? onSearchChanged;
   final VoidCallback? onLoadMoreHistory;
+  final ValueChanged<RepositoryHistoryScope>? onHistoryScopeChanged;
   final RepositoryRefCallback? onRefSelected;
   final RepositoryRefCallback? onRefActivated;
   final RepositoryRefContextActionCallback? onRefContextAction;
@@ -443,6 +445,7 @@ class _RepositoryOverviewState extends State<RepositoryOverview> {
                       child: _HistoryPane(
                         repository: repository,
                         onLoadMore: widget.callbacks.onLoadMoreHistory,
+                        onScopeChanged: widget.callbacks.onHistoryScopeChanged,
                         onSelected: widget.callbacks.onCommitSelected,
                         onActivated: widget.callbacks.onCommitActivated,
                         onContextAction: widget.callbacks.onCommitContextAction,
@@ -572,6 +575,7 @@ class _RepositoryOverviewState extends State<RepositoryOverview> {
                       child: _HistoryPane(
                         repository: repository,
                         onLoadMore: widget.callbacks.onLoadMoreHistory,
+                        onScopeChanged: widget.callbacks.onHistoryScopeChanged,
                         onSelected: widget.callbacks.onCommitSelected,
                         onActivated: widget.callbacks.onCommitActivated,
                         onContextAction: widget.callbacks.onCommitContextAction,
@@ -650,6 +654,7 @@ class _RepositoryOverviewState extends State<RepositoryOverview> {
       _CompactPane.history => _HistoryPane(
         repository: repository,
         onLoadMore: widget.callbacks.onLoadMoreHistory,
+        onScopeChanged: widget.callbacks.onHistoryScopeChanged,
         onSelected: widget.callbacks.onCommitSelected,
         onActivated: widget.callbacks.onCommitActivated,
         onContextAction: widget.callbacks.onCommitContextAction,
@@ -1531,6 +1536,11 @@ class _RefsNavigation extends StatelessWidget {
         !isBusy && !disabledActions.contains(RepositoryAction.fetch);
     final canPull = !isBusy && !disabledActions.contains(RepositoryAction.pull);
     final canPush = !isBusy && !disabledActions.contains(RepositoryAction.push);
+    // Pushing another branch does not depend on HEAD, only on a usable remote.
+    final canPushOtherBranch =
+        !isBusy &&
+        !repository.isRefreshing &&
+        repository.refs.any((ref) => ref.kind == RepositoryRefKind.remote);
     final hasConflicts = repository.changes.any(
       (change) => change.kind == RepositoryChangeKind.conflicted,
     );
@@ -1671,6 +1681,12 @@ class _RefsNavigation extends StatelessWidget {
           label: '合并到当前分支',
           icon: GitDesktopIcons.merge,
           enabled: canMerge,
+        ),
+        _RefContextMenuItem(
+          action: RepositoryRefContextAction.pushBranch,
+          label: '推送此分支…',
+          icon: GitDesktopIcons.push,
+          enabled: canPushOtherBranch,
         ),
         const _RefContextMenuItem.divider(),
         _RefContextMenuItem(
@@ -2560,6 +2576,7 @@ class _HistoryPane extends StatefulWidget {
     required this.onActivated,
     required this.onUncommittedChangesSelected,
     this.onLoadMore,
+    this.onScopeChanged,
     this.onContextAction,
     this.showSearch = false,
     this.onSearchChanged,
@@ -2574,6 +2591,10 @@ class _HistoryPane extends StatefulWidget {
   final RepositoryCommitContextActionCallback? onContextAction;
   final VoidCallback? onUncommittedChangesSelected;
   final VoidCallback? onLoadMore;
+
+  /// 中文：切换历史范围；为空时不显示范围下拉。
+  /// English: Changes the history scope; null hides the scope menu.
+  final ValueChanged<RepositoryHistoryScope>? onScopeChanged;
   final bool showSearch;
   final ValueChanged<String>? onSearchChanged;
   final Set<String>? selectedCommitIds;
@@ -2611,6 +2632,9 @@ class _HistoryPaneState extends State<_HistoryPane> {
   @override
   void didUpdateWidget(_HistoryPane oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.repository.historyScope != widget.repository.historyScope) {
+      _scheduleScopeChangeScroll();
+    }
     final focusedId = widget.repository.focusedRefCommitId;
     final selectedId = widget.repository.selectedCommit?.oid;
     if (focusedId != null &&
@@ -2619,6 +2643,28 @@ class _HistoryPaneState extends State<_HistoryPane> {
             oldWidget.repository.selectedCommit?.oid != selectedId)) {
       _scheduleFocusedRefScroll();
     }
+  }
+
+  /// 中文：范围切换后行号全部变化，因此跳到仍选中的提交；没有选中项时回到顶部。
+  /// English: A scope change renumbers every row, so jump to the commit that is
+  /// still selected, or to the top without one.
+  void _scheduleScopeChangeScroll() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_scrollController.hasClients) return;
+      final objectId = widget.repository.selectedCommit?.oid;
+      final index = _visibleCommits(
+        widget.repository,
+      ).indexWhere((commit) => commit.oid == objectId);
+      final row = index <= 0
+          ? 0
+          : index + (widget.repository.isWorkingTreeClean ? 0 : 1);
+      _scrollController.jumpTo(
+        (row * _scaledDenseHeight(context, _historyRowHeight)).clamp(
+          0.0,
+          _scrollController.position.maxScrollExtent,
+        ),
+      );
+    });
   }
 
   /// 中文：在历史列表完成布局后，将选中分支的尖端提交滚动到可见区域顶部。
@@ -2681,6 +2727,19 @@ class _HistoryPaneState extends State<_HistoryPane> {
               title: '历史',
               icon: GitDesktopIcons.history,
               trailing: '${commits.length} 个提交',
+              accessory: widget.onScopeChanged == null
+                  ? null
+                  : _HistoryScopeMenu(
+                      scope: widget.repository.historyScope,
+                      branchNames: [
+                        for (final ref in widget.repository.refs)
+                          if (ref.kind == RepositoryRefKind.localBranch &&
+                              ref.id != 'HEAD')
+                            ref.label,
+                      ],
+                      enabled: widget.repository.canChangeHistoryScope,
+                      onChanged: widget.onScopeChanged!,
+                    ),
             ),
           Expanded(
             child: LayoutBuilder(
@@ -3043,10 +3102,10 @@ class _HistoryPaneState extends State<_HistoryPane> {
     });
   }
 
-  /// 中文：返回 Git 已按拓扑顺序加载的全部分支提交，不再依赖已移除的范围工具条过滤。
+  /// 中文：返回 Git 已按所选范围和拓扑顺序加载的提交；范围由 Git 读取决定，不在此过滤。
   ///
-  /// English: Returns every branch commit loaded in Git topology order,
-  /// without filtering through the removed scope toolbar.
+  /// English: Returns the commits Git loaded for the selected scope in topology
+  /// order. Git applies the scope; nothing is filtered here.
   List<CommitViewData> _visibleCommits(RepositoryViewData repository) =>
       repository.commits;
 
@@ -6732,17 +6791,127 @@ class _DenseTabBar<T> extends StatelessWidget {
   }
 }
 
+/// 中文：历史标题栏中的范围下拉，可选择所有分支、当前分支或任一本地分支。
+/// English: Scope menu in the history header, offering all branches, the
+/// current branch and every local branch.
+class _HistoryScopeMenu extends StatelessWidget {
+  const _HistoryScopeMenu({
+    required this.scope,
+    required this.branchNames,
+    required this.enabled,
+    required this.onChanged,
+  });
+
+  final RepositoryHistoryScope scope;
+  final List<String> branchNames;
+  final bool enabled;
+  final ValueChanged<RepositoryHistoryScope> onChanged;
+
+  /// 中文：返回范围的显示名称。
+  /// English: Returns the display name of a scope.
+  static String _label(RepositoryHistoryScope scope) => switch (scope) {
+    RepositoryHistoryScope.allBranches => '所有分支',
+    RepositoryHistoryScope(:final branchName?) => branchName,
+    _ => '当前分支',
+  };
+
+  /// 中文：构建紧凑下拉按钮；有 Git 操作运行时禁用。
+  /// English: Builds the compact menu button, disabled while Git is busy.
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final color = enabled
+        ? theme.colorScheme.onSurfaceVariant
+        : theme.disabledColor;
+    return PopupMenuButton<RepositoryHistoryScope>(
+      key: const ValueKey<String>('history-scope-menu'),
+      tooltip: '历史显示范围',
+      enabled: enabled,
+      padding: EdgeInsets.zero,
+      position: PopupMenuPosition.under,
+      constraints: const BoxConstraints(
+        minWidth: GitDesktopSize.menuMinWidth,
+        maxWidth: GitDesktopSize.menuMaxWidth,
+      ),
+      initialValue: scope,
+      onSelected: onChanged,
+      itemBuilder: (context) => [
+        for (final value in [
+          RepositoryHistoryScope.allBranches,
+          RepositoryHistoryScope.currentBranch,
+          for (final name in branchNames) RepositoryHistoryScope.branch(name),
+        ])
+          PopupMenuItem<RepositoryHistoryScope>(
+            value: value,
+            height: GitDesktopSize.menuItem,
+            child: Semantics(
+              selected: value == scope,
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: GitDesktopSize.iconMd,
+                    child: value == scope
+                        ? const Icon(
+                            GitDesktopIcons.check,
+                            size: GitDesktopSize.iconMd,
+                          )
+                        : null,
+                  ),
+                  const SizedBox(width: GitDesktopSpace.s8),
+                  Flexible(
+                    child: Text(
+                      _label(value),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: GitDesktopSpace.s6),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: Text(
+                _label(scope),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelSmall?.copyWith(color: color),
+              ),
+            ),
+            const SizedBox(width: GitDesktopSpace.s4),
+            Icon(
+              GitDesktopIcons.chevronUpDown,
+              size: GitDesktopSize.iconSm,
+              color: color,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
 class _PaneHeader extends StatelessWidget {
   const _PaneHeader({
     required this.title,
     required this.icon,
     this.trailing,
+    this.accessory,
     this.isBusy = false,
   });
 
   final String title;
   final IconData icon;
   final String? trailing;
+
+  /// 中文：紧跟标题的可选控件。
+  /// English: Optional control placed right after the title.
+  final Widget? accessory;
   final bool isBusy;
 
   /// 中文：构建当前组件的界面。
@@ -6768,7 +6937,17 @@ class _PaneHeader extends StatelessWidget {
               fontWeight: FontWeight.w600,
             ),
           ),
-          const Spacer(),
+          Expanded(
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: accessory == null
+                  ? null
+                  : Padding(
+                      padding: const EdgeInsets.only(left: GitDesktopSpace.s6),
+                      child: accessory,
+                    ),
+            ),
+          ),
           if (isBusy) ...[
             SizedBox(
               key: const ValueKey<String>('working-tree-status-progress'),

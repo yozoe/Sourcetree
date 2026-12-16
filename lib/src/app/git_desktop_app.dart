@@ -866,6 +866,13 @@ class _RepositoryWorkspaceScreenState
     if (!mounted) return;
     switch (action) {
       case 'refresh':
+        // The menu shortcut repeats while held and bypasses the toolbar's
+        // disabled state, so skip it while Git is being read or written.
+        final session = ref.read(repositorySessionProvider);
+        if (session.phase == RepositorySessionPhase.loading ||
+            session.hasRunningOperation) {
+          return;
+        }
         await ref
             .read(repositorySessionProvider.notifier)
             .refresh(preserveHistoryView: true);
@@ -2391,11 +2398,16 @@ class _RepositoryWorkspaceScreenState
     );
   }
 
-  /// 中文：显示多分支推送面板，并按用户选择执行非强制推送。
+  /// 中文：显示多分支推送面板，并按用户选择执行非强制推送。[branchName] 指定时预选
+  /// 该本地分支并优先使用它的上游远端，否则预选当前分支。
   ///
   /// English: Shows the multi-branch push panel and performs the selected
-  /// non-force push operation.
-  Future<void> _confirmPush({String? preferredRemote}) async {
+  /// non-force push operation. A [branchName] preselects that local branch and
+  /// prefers its upstream remote; otherwise the current branch is preselected.
+  Future<void> _confirmPush({
+    String? preferredRemote,
+    String? branchName,
+  }) async {
     final repositoryId = ref.read(repositorySessionProvider).repository?.id;
     if (repositoryId == null) return;
     final controller = ref.read(repositorySessionProvider.notifier);
@@ -2411,7 +2423,12 @@ class _RepositoryWorkspaceScreenState
       return;
     }
     final session = ref.read(repositorySessionProvider);
-    final upstream = session.status?.branch.upstream;
+    final upstream = branchName == null
+        ? session.status?.branch.upstream
+        : session.localBranches
+              .where((branch) => branch.name == branchName)
+              .firstOrNull
+              ?.upstream;
     final upstreamRemote = pushTrackingRemote(upstream, remoteNames);
     final selectedRemote = remoteNames.contains(preferredRemote)
         ? preferredRemote!
@@ -2443,6 +2460,7 @@ class _RepositoryWorkspaceScreenState
       builder: (BuildContext context) => RepositoryPushDialog(
         localBranches: latest.localBranches,
         head: latest.status?.branch,
+        initialBranch: branchName,
         remoteNames: remoteNames,
         remoteBranchesByRemote: remoteBranchesByRemote,
         selectedRemote: selectedRemote,
@@ -3667,6 +3685,10 @@ class _RepositoryWorkspaceScreenState
                 : null,
           ),
         );
+      case RepositoryRefContextAction.pushBranch:
+        if (reference.kind == RepositoryRefKind.localBranch) {
+          unawaited(_confirmPush(branchName: reference.label));
+        }
       case RepositoryRefContextAction.removeRemote:
         if (reference.kind == RepositoryRefKind.remote) {
           unawaited(_confirmRemoveRemote(reference.label));
@@ -5686,6 +5708,15 @@ class _RepositoryWorkspaceScreenState
               onRefContextAction: _handleReferenceContextAction,
               onSearchChanged: controller.setSearchQuery,
               onLoadMoreHistory: () => unawaited(controller.loadMoreHistory()),
+              onHistoryScopeChanged: (scope) => unawaited(
+                controller.setHistoryScope(switch (scope) {
+                  RepositoryHistoryScope.allBranches =>
+                    GitHistoryScope.allBranches,
+                  RepositoryHistoryScope(:final branchName?) =>
+                    GitHistoryScope.branch(branchName),
+                  _ => GitHistoryScope.currentBranch,
+                }),
+              ),
               onCommitSelected: (commit) =>
                   unawaited(controller.selectCommit(commit.oid)),
               onCommitActivated: (commit) =>

@@ -26,6 +26,7 @@ class RepositoryPushDialog extends StatefulWidget {
     super.key,
     required this.localBranches,
     required this.head,
+    this.initialBranch,
     required this.remoteNames,
     required this.remoteBranchesByRemote,
     required this.selectedRemote,
@@ -35,6 +36,11 @@ class RepositoryPushDialog extends StatefulWidget {
 
   final List<GitLocalBranch> localBranches;
   final GitBranchStatus? head;
+
+  /// 中文：要预选并置顶的本地分支；为空时预选当前分支。
+  /// English: Local branch to preselect and list first; null preselects the
+  /// current branch.
+  final String? initialBranch;
   final List<String> remoteNames;
   final Map<String, List<String>> remoteBranchesByRemote;
   final String selectedRemote;
@@ -59,8 +65,11 @@ class _RepositoryPushDialogState extends State<RepositoryPushDialog> {
   bool _isLoadingRemoteUrl = false;
   bool _pushTags = false;
 
-  /// 中文：初始化推送表格的目标分支与远端地址。
-  /// English: Initializes destinations and the selected remote URL.
+  /// 中文：初始化推送表格的目标分支与远端地址；预选 [RepositoryPushDialog.initialBranch]
+  /// 或当前分支，并把预选分支放在第一行。
+  /// English: Initializes destinations and the selected remote URL. Preselects
+  /// [RepositoryPushDialog.initialBranch] or the current branch and lists it
+  /// first.
   @override
   void initState() {
     super.initState();
@@ -72,11 +81,18 @@ class _RepositoryPushDialogState extends State<RepositoryPushDialog> {
         !head.isUnborn &&
         widget.localBranches.any((branch) => branch.name == head.head)) {
       _currentBranch = head.head;
-      _selectedBranches.add(head.head!);
     }
+    final initialBranch = widget.initialBranch;
+    final preselected =
+        widget.localBranches.any((branch) => branch.name == initialBranch)
+        ? initialBranch
+        : _currentBranch;
+    if (preselected != null) _selectedBranches.add(preselected);
+    final leading = [preselected, _currentBranch];
     _branches = [
-      ...widget.localBranches.where((branch) => branch.name == _currentBranch),
-      ...widget.localBranches.where((branch) => branch.name != _currentBranch),
+      for (final name in leading.toSet())
+        ...widget.localBranches.where((branch) => branch.name == name),
+      ...widget.localBranches.where((branch) => !leading.contains(branch.name)),
     ];
     for (final branch in _branches) {
       final destination = _defaultDestination(branch, _selectedRemote);

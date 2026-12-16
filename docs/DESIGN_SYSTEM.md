@@ -11,7 +11,7 @@ Git Desktop 是信息密度很高的三栏 macOS Git 客户端。界面本身保
 | 颜色 | `GitDesktopColors` | 注册为 `ThemeExtension`，组件用 `GitDesktopColors.of(context)` 读取；`light` / `dark` 两套 |
 | 间距 | `GitDesktopSpace` | `s2` `s4` `s6` `s8` `s12` `s16` `s24` `s32`（4px 网格） |
 | 圆角 | `GitDesktopRadius` | `xs` 3、`sm` 5、`md` 8、`lg` 12、`full` 999 |
-| 尺寸 | `GitDesktopSize` | 行高、默认侧栏宽度（`sidebarWidth`）、控件高度、图标尺寸、车道间距与节点大小 |
+| 尺寸 | `GitDesktopSize` | 行高、默认侧栏宽度（`sidebarWidth`）、控件高度、紧凑弹出菜单的行高与宽度范围（`menuItem` 32、`menuMinWidth` 160、`menuMaxWidth` 420）、图标尺寸、车道间距与节点大小 |
 | 图标 | `GitDesktopIcons` | 自绘线性图标字体，配合 `Icon` 使用；由 `design_tokens.dart` 一并导出 |
 
 `buildGitDesktopTheme`（`lib/src/app/git_desktop_theme.dart`）把这些 token 映射到 Material

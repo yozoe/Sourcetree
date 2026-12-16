@@ -31,6 +31,15 @@ abstract final class GitDesktopSize {
   /// Horizontal pitch between graph lanes.
   static const double laneWidth = 14;
 
+  /// Popup menu item height for compact pickers such as the history scope.
+  static const double menuItem = 32;
+
+  /// Narrowest compact popup menu.
+  static const double menuMinWidth = 160;
+
+  /// Widest compact popup menu; longer labels are truncated with an ellipsis.
+  static const double menuMaxWidth = 420;
+
   /// Commit node diameter; merge commits use a 2px ring of the same size.
   static const double nodeSize = 9;
 }

@@ -249,14 +249,9 @@ RepositoryViewData? _mapRepository(RepositorySessionState state) {
     RepositoryAction.continueSequencer,
     RepositoryAction.abortSequencer,
   };
+  final hasRunningOperation = state.hasRunningOperation;
   final hasRunningTask =
-      state.phase == RepositorySessionPhase.loading ||
-      state.isWorkingTreeBusy ||
-      state.isFetchRunning ||
-      state.isPullRunning ||
-      state.isPushRunning ||
-      state.isStashRunning ||
-      runningOperation != null;
+      state.phase == RepositorySessionPhase.loading || hasRunningOperation;
   if (hasRunningTask ||
       state.operationState != GitRepositoryOperationState.none) {
     disabledActions.add(RepositoryAction.refresh);
@@ -466,6 +461,14 @@ RepositoryViewData? _mapRepository(RepositorySessionState state) {
         ),
     ],
     commits: commits,
+    historyScope: switch (state.historyScope) {
+      GitHistoryScope.allBranches => RepositoryHistoryScope.allBranches,
+      GitHistoryScope(:final branchName?) => RepositoryHistoryScope.branch(
+        branchName,
+      ),
+      _ => RepositoryHistoryScope.currentBranch,
+    },
+    canChangeHistoryScope: !hasRunningOperation,
     hasMoreHistory: state.hasMoreHistory,
     isHistoryLoading: state.isHistoryLoading,
     historyLoadError: state.historyLoadError,

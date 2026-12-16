@@ -460,4 +460,157 @@ void main() {
       );
     });
   }
+
+  testWidgets('the refresh menu action runs once while Git is being read', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    var refreshes = 0;
+    final container = ProviderContainer(
+      overrides: [
+        repositoryRefreshHookForTestingProvider.overrideWithValue(
+          () async => refreshes++,
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const GitDesktopApp(isWorkspaceWindow: true),
+      ),
+    );
+    const channel = MethodChannel('com.yeknom.git_desktop/window');
+    Future<void> sendRefresh() =>
+        tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          channel.name,
+          channel.codec.encodeMethodCall(
+            const MethodCall('workspaceAction', {'action': 'refresh'}),
+          ),
+          (_) {},
+        );
+    late GitTestRepository repository;
+    await tester.runAsync(() async {
+      repository = await GitTestRepository.create();
+      await repository.writeFile('a.txt', 'base\n');
+      await repository.commit('Base');
+      await container
+          .read(repositorySessionProvider.notifier)
+          .openRepository(repository.workingDirectory.path);
+      await repository.writeFile('a.txt', 'changed\n');
+
+      final first = sendRefresh();
+      while (container.read(repositorySessionProvider).phase !=
+          RepositorySessionPhase.loading) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      await sendRefresh();
+      expect(refreshes, 1);
+      await first;
+      expect(
+        container.read(repositorySessionProvider).status!.displayEntries,
+        hasLength(1),
+      );
+
+      await sendRefresh();
+      expect(refreshes, 2);
+    });
+    addTearDown(() => tester.runAsync(repository.dispose));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('pushes a branch that is not checked out from its menu', (
+    tester,
+  ) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: const GitDesktopApp(isWorkspaceWindow: true),
+      ),
+    );
+    late GitTestRepository repository;
+    late String topic;
+    String remoteTopic() => container
+        .read(repositorySessionProvider)
+        .remoteBranches
+        .singleWhere((branch) => branch.name == 'origin/topic')
+        .objectId;
+    await tester.runAsync(() async {
+      repository = await GitTestRepository.create();
+      await repository.writeFile('a.txt', 'base\n');
+      await repository.commit('Base');
+      await repository.createBareOrigin();
+      await repository.runGit(['push', '--set-upstream', 'origin', 'main']);
+      await repository.runGit(['switch', '--create', 'topic']);
+      await repository.runGit(['push', '--set-upstream', 'origin', 'topic']);
+      await repository.writeFile('topic.txt', 'topic\n');
+      topic = await repository.commit('Topic');
+      await repository.runGit(['switch', 'main']);
+      await container
+          .read(repositorySessionProvider.notifier)
+          .openRepository(repository.workingDirectory.path);
+    });
+    addTearDown(() => tester.runAsync(repository.dispose));
+    await tester.pumpAndSettle();
+    expect(remoteTopic(), isNot(topic));
+
+    await tester.tap(find.text('topic').first, buttons: kSecondaryMouseButton);
+    await tester.pumpAndSettle();
+    // Real Git runs outside fake time: alternate real waits with frames until
+    // [done] holds, and name the stalled step instead of a later mismatch.
+    Future<void> waitFor(String step, bool Function() done) async {
+      final clock = Stopwatch()..start();
+      while (!done()) {
+        if (clock.elapsed > const Duration(seconds: 30)) {
+          fail('Timed out after 30s waiting for: $step');
+        }
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump(const Duration(milliseconds: 10));
+      }
+    }
+
+    await tester.tap(find.text('推送此分支…'));
+    final submit = find.widgetWithText(FilledButton, '推送');
+    await waitFor('the push panel to open', () => submit.evaluate().isNotEmpty);
+    await tester.pumpAndSettle();
+    bool checked(String name) => tester
+        .widget<Checkbox>(
+          find.byWidgetPredicate(
+            (w) => w is Checkbox && w.semanticLabel == '推送分支 $name',
+          ),
+        )
+        .value!;
+    expect(checked('topic'), isTrue);
+    expect(checked('main'), isFalse);
+
+    await tester.tap(submit);
+    bool settled() {
+      final state = container.read(repositorySessionProvider);
+      return !state.isPushRunning &&
+          state.phase == RepositorySessionPhase.ready &&
+          remoteTopic() == topic;
+    }
+
+    await waitFor('git push to update origin/topic', settled);
+    expect(remoteTopic(), topic);
+    expect(
+      container.read(repositorySessionProvider).status!.branch.head,
+      'main',
+    );
+    // Unmount first, then let the snack bar and process-tracking timers end.
+    await tester.pumpWidget(const SizedBox());
+    for (var i = 0; i < 50; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+  });
 }

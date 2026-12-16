@@ -884,6 +884,188 @@ void main() {
     expect(state.hasMoreHistory, isFalse);
   });
 
+  group('history scope', () {
+    /// Creates main (Base, Main) and a diverged topic branch (Topic).
+    /// 中文：创建 main（Base、Main）和已分叉的 topic 分支（Topic）。
+    Future<
+      ({
+        GitTestRepository repository,
+        ProviderContainer container,
+        RepositorySessionController controller,
+        String main,
+        String topic,
+      })
+    >
+    open() async {
+      final repository = await GitTestRepository.create();
+      addTearDown(repository.dispose);
+      await repository.writeFile('README.md', 'base\n');
+      await repository.commit('Base');
+      await repository.runGit(['switch', '--create', 'topic']);
+      await repository.writeFile('topic.txt', 'topic\n');
+      final topic = await repository.commit('Topic');
+      await repository.runGit(['switch', 'main']);
+      await repository.writeFile('README.md', 'main\n');
+      final main = await repository.commit('Main');
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final controller = container.read(repositorySessionProvider.notifier);
+      await controller.openRepository(repository.workingDirectory.path);
+      return (
+        repository: repository,
+        container: container,
+        controller: controller,
+        main: main,
+        topic: topic,
+      );
+    }
+
+    Set<String> subjects(RepositorySessionState state) => {
+      for (final commit in state.commits) commit.subject,
+    };
+
+    test('a running clone disables the scope picker', () async {
+      final t = await open();
+      final idle = t.container.read(repositorySessionProvider);
+      expect(idle.hasRunningOperation, isFalse);
+      expect(
+        mapRepositoryOverview(idle).repository!.canChangeHistoryScope,
+        isTrue,
+      );
+      final cloning = idle.copyWith(isCloneRunning: true);
+      expect(cloning.hasRunningOperation, isTrue);
+      expect(
+        mapRepositoryOverview(cloning).repository!.canChangeHistoryScope,
+        isFalse,
+      );
+    });
+
+    test('reads only the current branch and survives refreshes', () async {
+      final t = await open();
+      RepositorySessionState state() =>
+          t.container.read(repositorySessionProvider);
+      expect(subjects(state()), {'Base', 'Main', 'Topic'});
+
+      await t.controller.selectCommit(t.main);
+      await t.controller.setHistoryScope(GitHistoryScope.currentBranch);
+      expect(state().historyScope, GitHistoryScope.currentBranch);
+      expect(state().historyRevisionSnapshot, [t.main]);
+      expect(subjects(state()), {'Base', 'Main'});
+      expect(state().selectedCommitId, t.main);
+      expect(state().commitDiff, isNotNull);
+
+      await t.repository.writeFile('README.md', 'next\n');
+      await t.repository.commit('Next');
+      await t.controller.refresh(preserveHistoryView: true);
+      expect(subjects(state()), {'Base', 'Main', 'Next'});
+      await t.controller.refresh();
+      expect(state().historyScope, GitHistoryScope.currentBranch);
+
+      await t.controller.selectCommit(t.main);
+      await t.controller.setHistoryScope(GitHistoryScope.allBranches);
+      expect(subjects(state()), {'Base', 'Main', 'Next', 'Topic'});
+      expect(state().selectedCommitId, t.main);
+    });
+
+    for (final isRemote in [false, true]) {
+      test('drops an outside selection, remote: $isRemote', () async {
+        final t = await open();
+        if (isRemote) {
+          await t.repository.runGit([
+            'update-ref',
+            'refs/remotes/origin/topic',
+            t.topic,
+          ]);
+          await t.controller.refresh();
+        }
+        final reference =
+            mapRepositoryOverview(
+              t.container.read(repositorySessionProvider),
+            ).repository!.refs.singleWhere(
+              (ref) =>
+                  ref.id ==
+                  (isRemote ? 'refs/remotes/origin/topic' : 'refs/heads/topic'),
+            );
+        await t.controller.selectReference(reference);
+        await t.controller.setHistoryScope(GitHistoryScope.currentBranch);
+        var state = t.container.read(repositorySessionProvider);
+        expect(subjects(state), {'Base', 'Main'});
+        expect(state.selectedCommitId, t.main);
+        expect(state.selectedRefId, 'history');
+
+        await t.controller.selectReference(reference);
+        state = t.container.read(repositorySessionProvider);
+        expect(state.historyScope, GitHistoryScope.allBranches);
+        expect(state.historyCommits, hasLength(3));
+        expect(state.commits, hasLength(3));
+        expect(state.selectedCommitId, t.topic);
+        expect(state.selectedRefId, reference.id);
+        expect(state.commitChanges.single.path.display, 'topic.txt');
+      });
+    }
+
+    test('shows one local branch until it is deleted', () async {
+      final t = await open();
+      RepositorySessionState state() =>
+          t.container.read(repositorySessionProvider);
+      const scope = GitHistoryScope.branch('topic');
+      await t.controller.selectCommit(t.main);
+      await t.controller.setHistoryScope(scope);
+      expect(subjects(state()), {'Base', 'Topic'});
+      expect(state().selectedCommitId, t.topic);
+      expect(state().status?.branch.head, 'main');
+
+      await t.controller.refresh();
+      expect(state().historyScope, scope);
+
+      await t.repository.runGit(['branch', '--delete', '--force', 'topic']);
+      await t.controller.refresh(preserveHistoryView: true);
+      expect(state().phase, RepositorySessionPhase.ready);
+      expect(state().historyScope, GitHistoryScope.allBranches);
+      expect(subjects(state()), {'Base', 'Main'});
+    });
+
+    test('returns to all branches for the checked-out branch', () async {
+      final t = await open();
+      await t.controller.setHistoryScope(const GitHistoryScope.branch('topic'));
+      final main = mapRepositoryOverview(
+        t.container.read(repositorySessionProvider),
+      ).repository!.refs.singleWhere((ref) => ref.id == 'refs/heads/main');
+      await t.controller.selectReference(main);
+      final state = t.container.read(repositorySessionProvider);
+      expect(state.historyScope, GitHistoryScope.allBranches);
+      expect(state.selectedCommitId, t.main);
+      expect(subjects(state), {'Base', 'Main', 'Topic'});
+    });
+
+    test('applies a scope chosen while a refresh is reading Git', () async {
+      final t = await open();
+      final refresh = t.controller.refresh(preserveHistoryView: true);
+      await Future.wait([
+        refresh,
+        t.controller.setHistoryScope(GitHistoryScope.currentBranch),
+      ]);
+      final state = t.container.read(repositorySessionProvider);
+      expect(state.phase, RepositorySessionPhase.ready);
+      expect(state.historyScope, GitHistoryScope.currentBranch);
+      expect(subjects(state), {'Base', 'Main'});
+    });
+
+    test('resets to all branches for another repository', () async {
+      final t = await open();
+      await t.controller.setHistoryScope(GitHistoryScope.currentBranch);
+      final other = await GitTestRepository.create();
+      addTearDown(other.dispose);
+      await other.writeFile('a.txt', 'a\n');
+      await other.commit('Other');
+      await t.controller.openRepository(other.workingDirectory.path);
+      expect(
+        t.container.read(repositorySessionProvider).historyScope,
+        GitHistoryScope.allBranches,
+      );
+    });
+  });
+
   test('keeps a commit chosen while a refresh is reading Git', () async {
     final repository = await GitTestRepository.create();
     addTearDown(repository.dispose);

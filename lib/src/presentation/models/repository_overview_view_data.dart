@@ -51,6 +51,7 @@ enum RepositoryRefContextAction {
   fetchOrigin,
   pullCurrentBranch,
   pushCurrentBranch,
+  pushBranch,
   removeRemote,
   copyRemoteUrl,
   refresh,
@@ -174,6 +175,40 @@ final class RepositoryOverviewViewData {
   final bool canCancelOperation;
 }
 
+/// 中文：历史列表显示的范围：所有分支、当前分支或指定的本地分支。
+/// English: Range shown in the history list: every branch, the current branch
+/// or one chosen local branch.
+final class RepositoryHistoryScope {
+  const RepositoryHistoryScope._(this._includesAllBranches, this.branchName);
+
+  /// 中文：只显示名为 [name] 的本地分支可追溯到的提交。
+  /// English: Only commits reachable from the local branch called [name].
+  const RepositoryHistoryScope.branch(String name) : this._(false, name);
+
+  /// 中文：所有分支。
+  /// English: Every branch.
+  static const allBranches = RepositoryHistoryScope._(true, null);
+
+  /// 中文：随检出变化的当前 HEAD。
+  /// English: The current HEAD, following checkouts.
+  static const currentBranch = RepositoryHistoryScope._(false, null);
+
+  final bool _includesAllBranches;
+
+  /// 中文：指定的本地分支名；所有分支和当前分支时为 null。
+  /// English: The chosen local branch, or null for all and current branch.
+  final String? branchName;
+
+  @override
+  bool operator ==(Object other) =>
+      other is RepositoryHistoryScope &&
+      other._includesAllBranches == _includesAllBranches &&
+      other.branchName == branchName;
+
+  @override
+  int get hashCode => Object.hash(_includesAllBranches, branchName);
+}
+
 final class RepositoryViewData {
   const RepositoryViewData({
     required this.name,
@@ -198,6 +233,8 @@ final class RepositoryViewData {
     this.isUncommittedChangesSelected = false,
     this.refs = const [],
     this.commits = const [],
+    this.historyScope = RepositoryHistoryScope.allBranches,
+    this.canChangeHistoryScope = true,
     this.hasMoreHistory = false,
     this.isHistoryLoading = false,
     this.historyLoadError,
@@ -243,6 +280,12 @@ final class RepositoryViewData {
   final bool isUncommittedChangesSelected;
   final List<RepositoryRefViewData> refs;
   final List<CommitViewData> commits;
+  final RepositoryHistoryScope historyScope;
+
+  /// 中文：是否可切换历史范围；有 Git 操作运行时为 false。
+  /// English: Whether the history scope can change; false while a Git operation
+  /// runs.
+  final bool canChangeHistoryScope;
   final bool hasMoreHistory;
   final bool isHistoryLoading;
   final String? historyLoadError;

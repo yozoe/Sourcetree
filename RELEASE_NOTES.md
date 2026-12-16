@@ -4,6 +4,12 @@
 
 ## Unreleased
 
+- 未检出的本地分支右键菜单新增“推送此分支…”，打开推送面板并预选该分支，无需先切换过去。
+  Local branches that are not checked out now have "Push This Branch…" in their context menu, which opens the push panel with that branch selected.
+- 在仓库窗口按 ⌘R 可刷新当前仓库。
+  Press ⌘R in a repository window to refresh it.
+- “历史”标题旁新增范围下拉，可选择“所有分支”“当前分支”或任一本地分支；选择左侧范围外的分支会自动切回“所有分支”。
+  A menu next to the History title shows all branches, the current branch or any local branch. Selecting a branch outside the current view switches back to all branches.
 - 鼠标停在左侧的远端名称上会显示它的地址，右键可复制远端地址；地址中的密码和令牌会先去除。
   Hover a remote in the sidebar to see its URL, or right-click to copy it. Passwords and tokens are removed first.
 - 右键左侧的“分支”或“标签”分组标题，可以创建分支或标签。两个弹窗改为更紧凑的布局：可以直接输入提交 ID，名称重复时会立即提示。

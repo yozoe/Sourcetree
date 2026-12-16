@@ -837,6 +837,73 @@ void main() {
     expect(queries, ['initial']);
   });
 
+  for (final (width, enabled) in [
+    (1280.0, true),
+    (600.0, true),
+    (1280.0, false),
+  ]) {
+    testWidgets('history scope menu at $width, enabled: $enabled', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(Size(width, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final scopes = <RepositoryHistoryScope>[];
+      await tester.pumpWidget(
+        MaterialApp(
+          home: RepositoryOverview(
+            data: RepositoryOverviewViewData.ready(
+              RepositoryViewData(
+                name: 'example',
+                path: '/tmp/example',
+                currentBranch: 'main',
+                canChangeHistoryScope: enabled,
+                historyScope: const RepositoryHistoryScope.branch('release'),
+                refs: [
+                  for (final name in ['main', 'feat/one', 'release'])
+                    RepositoryRefViewData(
+                      id: 'refs/heads/$name',
+                      label: name,
+                      kind: RepositoryRefKind.localBranch,
+                    ),
+                ],
+              ),
+            ),
+            callbacks: RepositoryOverviewCallbacks(
+              onHistoryScopeChanged: scopes.add,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final menu = find.byKey(const ValueKey('history-scope-menu'));
+      expect(
+        find.descendant(of: menu, matching: find.text('release')),
+        findsOneWidget,
+      );
+      final labels = ['所有分支', '当前分支', 'main', 'feat/one', 'release'];
+      for (final label in labels) {
+        await tester.tap(menu);
+        await tester.pumpAndSettle();
+        final items = find.byType(PopupMenuItem<RepositoryHistoryScope>);
+        expect(items, enabled ? findsNWidgets(labels.length) : findsNothing);
+        if (!enabled) break;
+        await tester.tap(
+          find.descendant(of: items, matching: find.text(label)),
+        );
+        await tester.pumpAndSettle();
+      }
+      expect(scopes, [
+        if (enabled) ...const [
+          RepositoryHistoryScope.allBranches,
+          RepositoryHistoryScope.currentBranch,
+          RepositoryHistoryScope.branch('main'),
+          RepositoryHistoryScope.branch('feat/one'),
+          RepositoryHistoryScope.branch('release'),
+        ],
+      ]);
+    });
+  }
+
   testWidgets('loads more history from the list footer', (tester) async {
     var loadMoreCalls = 0;
     await tester.pumpWidget(
@@ -2318,6 +2385,67 @@ void main() {
       expect(pushItem.enabled, isFalse);
     },
   );
+
+  for (final (hasRemote, isRefreshing, enabled) in const [
+    (true, false, true),
+    (false, false, false),
+    (true, true, false),
+  ]) {
+    testWidgets(
+      'other branch push item, remote: $hasRemote, refreshing: $isRefreshing',
+      (tester) async {
+        RepositoryRefContextAction? action;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: RepositoryOverview(
+              data: RepositoryOverviewViewData.ready(
+                RepositoryViewData(
+                  name: 'example',
+                  path: '/tmp/example',
+                  currentBranch: 'main',
+                  isRefreshing: isRefreshing,
+                  // HEAD-based push state must not affect another branch.
+                  disabledActions: const {RepositoryAction.push},
+                  refs: [
+                    const RepositoryRefViewData(
+                      id: 'refs/heads/topic',
+                      label: 'topic',
+                      kind: RepositoryRefKind.localBranch,
+                    ),
+                    if (hasRemote)
+                      const RepositoryRefViewData(
+                        id: 'remotes/origin',
+                        label: 'origin',
+                        kind: RepositoryRefKind.remote,
+                      ),
+                  ],
+                ),
+              ),
+              callbacks: RepositoryOverviewCallbacks(
+                onRefContextAction: (_, next) => action = next,
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('topic'), buttons: kSecondaryMouseButton);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        final item = find.widgetWithText(
+          PopupMenuItem<RepositoryRefContextAction>,
+          '推送此分支…',
+        );
+        expect(
+          tester
+              .widget<PopupMenuItem<RepositoryRefContextAction>>(item)
+              .enabled,
+          enabled,
+        );
+        await tester.tap(item, warnIfMissed: false);
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(action, enabled ? RepositoryRefContextAction.pushBranch : null);
+      },
+    );
+  }
 
   for (final tagNames in const [
     <String>[],

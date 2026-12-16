@@ -17,6 +17,7 @@ void main() {
   Future<void> openDialog(
     WidgetTester tester,
     GitBranchStatus head, {
+    String? initialBranch,
     ValueChanged<GitPushOptions?>? returned,
     Size size = const Size(720, 560),
     double scale = 1,
@@ -42,6 +43,7 @@ void main() {
                   builder: (_) => RepositoryPushDialog(
                     localBranches: branches,
                     head: head,
+                    initialBranch: initialBranch,
                     remoteNames: const ['origin', 'fork'],
                     remoteBranchesByRemote: const {},
                     selectedRemote: 'origin',
@@ -72,6 +74,27 @@ void main() {
       pushTrackingRemote('team/fork/release/v2', ['team', 'team/fork']),
       isNull,
     );
+  });
+  testWidgets('preselects the right-clicked branch above HEAD', (tester) async {
+    GitPushOptions? result;
+    await openDialog(
+      tester,
+      const GitBranchStatus(head: 'branch-3'),
+      initialBranch: 'topic',
+      returned: (value) => result = value,
+    );
+    final top = tester.getTopLeft(check('推送分支 topic')).dy;
+    expect(top, lessThan(tester.getTopLeft(check('推送分支 branch-3')).dy));
+    expect(
+      tester.getTopLeft(check('推送分支 branch-3')).dy,
+      lessThan(tester.getTopLeft(check('推送分支 branch-0')).dy),
+    );
+    expect(tester.widget<Checkbox>(check('推送分支 topic')).value, true);
+    expect(tester.widget<Checkbox>(check('推送分支 branch-3')).value, false);
+    await tester.tap(submit);
+    await tester.pumpAndSettle();
+    expect(result!.branches.single.localBranch, 'topic');
+    expect(result!.branches.single.remoteBranch, 'releases/stable');
   });
   testWidgets(
     'preselects only HEAD in the first visible row with its upstream',

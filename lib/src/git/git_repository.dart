@@ -141,6 +141,40 @@ final class GitRepositoryInspector {
 /// remote-tracking branches and HEAD.
 const List<String> _historyRevisionScope = ['--branches', '--remotes', 'HEAD'];
 
+/// 中文：工作区历史读取的范围：全部分支、当前 HEAD 或指定的本地分支。
+/// English: Range of the workspace history: every branch, the current HEAD or
+/// one chosen local branch.
+final class GitHistoryScope {
+  const GitHistoryScope._(this._includesAllBranches, this.branchName);
+
+  /// 中文：只显示名为 [name] 的本地分支可追溯到的提交。
+  /// English: Only commits reachable from the local branch called [name].
+  const GitHistoryScope.branch(String name) : this._(false, name);
+
+  /// 中文：所有分支。
+  /// English: Every branch.
+  static const allBranches = GitHistoryScope._(true, null);
+
+  /// 中文：随检出变化的当前 HEAD。
+  /// English: The current HEAD, following checkouts.
+  static const currentBranch = GitHistoryScope._(false, null);
+
+  final bool _includesAllBranches;
+
+  /// 中文：指定的本地分支名；所有分支和当前分支时为 null。
+  /// English: The chosen local branch, or null for all and current branch.
+  final String? branchName;
+
+  @override
+  bool operator ==(Object other) =>
+      other is GitHistoryScope &&
+      other._includesAllBranches == _includesAllBranches &&
+      other.branchName == branchName;
+
+  @override
+  int get hashCode => Object.hash(_includesAllBranches, branchName);
+}
+
 final class GitRepositoryReader {
   GitRepositoryReader(
     this.runner, {
@@ -649,27 +683,42 @@ final class GitRepositoryReader {
   /// 中文：固定历史分页使用的引用快照：本地分支、远端跟踪分支和 HEAD 的对象 ID，
   /// 按 Git 输出顺序去重。远端分支与 Sourcetree 的“显示远端分支”一致，同时让
   /// `--topo-order` 把合并来源排在被合并的提交附近，提交图不会因只看本地分支而拉长旁支。
-  /// 没有可解析的 HEAD 时返回空列表。
+  /// [scope] 为当前分支时只固定 HEAD，为指定分支时只固定该分支；指定的分支不存在，
+  /// 或其他范围没有可解析的 HEAD 时返回空列表。
   ///
   /// English: Pins the revisions that history pages read: object IDs of local
   /// branches, remote-tracking branches and HEAD, de-duplicated in Git's output
   /// order. Remote branches match Sourcetree's "Show Remote Branches" and let
   /// `--topo-order` place merged-in commits near their merges, so the graph
-  /// does not stretch side paths across unrelated local history. Returns an
-  /// empty list when HEAD cannot be resolved.
+  /// does not stretch side paths across unrelated local history. Pins only HEAD
+  /// or the chosen branch for narrower [scope]s. Returns an empty list when the
+  /// chosen branch is missing, or when HEAD cannot be resolved for the others.
   Future<List<String>> readHistoryRevisionSnapshot(
-    GitRepository repository,
-  ) async {
-    if (!await _hasResolvableHead(repository)) return const [];
+    GitRepository repository, {
+    GitHistoryScope scope = GitHistoryScope.allBranches,
+  }) async {
+    final branchName = scope.branchName;
+    if (branchName == null && !await _hasResolvableHead(repository)) {
+      return const [];
+    }
 
     final result = await runner.run(
       GitInvocation(
-        arguments: const [
+        arguments: [
           '--no-pager',
           'rev-parse',
-          '--revs-only',
-          ..._historyRevisionScope,
-          '--',
+          if (branchName != null) ...[
+            '--verify',
+            '--quiet',
+            'refs/heads/$branchName^{commit}',
+          ] else ...[
+            '--revs-only',
+            if (scope == GitHistoryScope.allBranches)
+              ..._historyRevisionScope
+            else
+              'HEAD',
+            '--',
+          ],
         ],
         workingDirectory: repository.commandDirectory,
         outputLimit: const GitOutputLimit(
@@ -678,6 +727,7 @@ final class GitRepositoryReader {
         ),
       ),
     );
+    if (branchName != null && result.exitCode == 1) return const [];
     result.throwIfFailed(operation: 'Snapshotting repository history');
     if (result.stdoutTruncated) {
       throw const GitParseException(
@@ -759,13 +809,15 @@ final class GitRepositoryReader {
   ///
   /// Git's `--follow` option keeps a single-file history useful after a rename
   /// and each result retains the path valid at that revision. The optional
-  /// [revisionSnapshot] can match the workspace's multi-branch history scope.
+  /// [revisionSnapshot] can match the workspace's current history scope (all
+  /// branches, the current branch or one branch).
   /// The path is passed after `--` with literal pathspec handling, so it cannot
   /// be interpreted as a revision or another Git option.
   ///
   /// 中文：读取一个仓库相对文件路径的已提交历史。单文件查询使用 Git 的
   /// `--follow` 跟踪重命名，并为每条结果保留该提交有效的路径；可选
-  /// [revisionSnapshot] 会与工作区的多分支历史范围保持一致。路径始终位于
+  /// [revisionSnapshot] 会与工作区当前的历史范围（所有分支、当前分支或单个分支）
+  /// 保持一致。路径始终位于
   /// `--` 之后并启用 literal pathspec，不会被解释为提交引用或 Git 选项。
   Future<List<GitFileHistoryEntry>> readFileHistory(
     GitRepository repository, {

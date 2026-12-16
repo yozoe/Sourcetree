@@ -32,12 +32,16 @@ Git 子进程本身见 [GIT_EXECUTION.md](GIT_EXECUTION.md)。
 `openRepository` 的读取顺序：
 
 1. 探测仓库（`GitRepositoryInspector.inspect`），得到命令目录和仓库身份。
-2. 固定一份历史引用快照（`readHistoryRevisionSnapshot`）。
+2. 按当前历史范围（所有分支、当前分支或指定的本地分支）固定一份历史引用快照（`readHistoryRevisionSnapshot`）。
 3. 并发读取：工作区状态、远端 URL、正在进行的操作（合并/变基/遴选等）、本地分支、远端名、
    远端分支、标签、贮藏，以及第一页历史。
 4. 全部成功后一次性发布新状态；任一读取失败进入错误状态，并保留技术详情供展开查看。
 
 历史按每页 100 条分页，`loadMoreHistory` 基于同一份快照继续读取并按对象 ID 去重后追加。
+
+`setHistoryScope` 切换历史范围时执行一次保留浏览位置的完整刷新。`state.historyScope` 始终是已加载
+历史的范围，读取成功后才与提交列表一起更新；读取失败保留原范围，打开另一个仓库，或所选分支已不存在时恢复为所有分支。
+有 Git 操作运行时不切换。
 
 刷新有两个层级：
 

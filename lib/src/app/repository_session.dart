@@ -304,6 +304,7 @@ final class RepositorySessionState {
     this.stashes = const [],
     this.commits = const [],
     this.historyCommits = const [],
+    this.historyScope = GitHistoryScope.allBranches,
     this.historyRevisionSnapshot = const [],
     this.historyOffset = 0,
     this.hasMoreHistory = false,
@@ -363,8 +364,13 @@ final class RepositorySessionState {
   /// temporarily inserted for reference or stash previews.
   final List<GitCommit> historyCommits;
 
-  /// 中文：首屏读取时固定的本地分支与 HEAD 对象 ID，后续分页不得改用变化后的引用。
-  /// English: Local-branch and HEAD object IDs fixed at the first page so later
+  /// 中文：[historyCommits] 实际读取时使用的范围；切换完成前保持原值。
+  /// English: Scope [historyCommits] was read with. It keeps its old value until
+  /// a scope change has finished loading.
+  final GitHistoryScope historyScope;
+
+  /// 中文：首屏读取时按 [historyScope] 固定的对象 ID，后续分页不得改用变化后的引用。
+  /// English: Object IDs fixed for [historyScope] at the first page so later
   /// pages cannot drift with changing refs.
   final List<String> historyRevisionSnapshot;
   final int historyOffset;
@@ -394,6 +400,23 @@ final class RepositorySessionState {
   final String? gitVersion;
   final String? message;
   final String? technicalDetails;
+
+  /// 中文：应用自身的 Git 操作（含克隆）是否正在运行；此时整体重读会丢失其进度
+  /// 状态，切换历史范围和刷新都应等待它结束。
+  ///
+  /// English: Whether an application-owned Git operation, including a clone,
+  /// is running. A full re-read would lose its progress state, so history scope
+  /// changes and refreshes wait for it to finish.
+  bool get hasRunningOperation =>
+      isWorkingTreeBusy ||
+      isCloneRunning ||
+      isFetchRunning ||
+      isPullRunning ||
+      isPushRunning ||
+      isStashRunning ||
+      operations.any(
+        (operation) => operation.outcome == RepositoryOperationOutcome.running,
+      );
 
   /// 中文：暂停的遴选或回滚是否既无冲突也无已暂存改动，此时 Git 没有可提交的内容。
   ///
@@ -428,6 +451,7 @@ final class RepositorySessionState {
     List<GitStashEntry>? stashes,
     List<GitCommit>? commits,
     List<GitCommit>? historyCommits,
+    GitHistoryScope? historyScope,
     List<String>? historyRevisionSnapshot,
     int? historyOffset,
     bool? hasMoreHistory,
@@ -480,6 +504,7 @@ final class RepositorySessionState {
       stashes: stashes ?? this.stashes,
       commits: commits ?? this.commits,
       historyCommits: historyCommits ?? this.historyCommits,
+      historyScope: historyScope ?? this.historyScope,
       historyRevisionSnapshot:
           historyRevisionSnapshot ?? this.historyRevisionSnapshot,
       historyOffset: historyOffset ?? this.historyOffset,
@@ -561,6 +586,8 @@ final class RepositorySessionController
   late GitRepositoryWriter _writer;
   late RepositoryChangeMonitor _changeMonitor;
   Future<void> Function()? _refreshHookForTesting;
+  // The scope the next full read uses; state.historyScope is the loaded one.
+  GitHistoryScope _requestedHistoryScope = GitHistoryScope.allBranches;
   int _repositoryGeneration = 0;
   int _historyGeneration = 0;
   int _diffGeneration = 0;
@@ -734,16 +761,12 @@ final class RepositorySessionController
   ///
   /// 中文：判断应用自身操作当前是否要求延后自动刷新。
   bool get _automaticRefreshIsBlocked =>
-      state.phase != RepositorySessionPhase.ready ||
-      state.isWorkingTreeBusy ||
-      state.isCloneRunning ||
-      state.isFetchRunning ||
-      state.isPullRunning ||
-      state.isPushRunning ||
-      state.isStashRunning ||
-      state.operations.any(
-        (operation) => operation.outcome == RepositoryOperationOutcome.running,
-      );
+      state.phase != RepositorySessionPhase.ready || _hasRunningOperation;
+
+  /// 中文：应用自身的 Git 操作是否正在运行；此时整体重读会丢失其进度状态。
+  /// English: Whether an application-owned Git operation is running. A full
+  /// re-read at that point would lose its progress state.
+  bool get _hasRunningOperation => state.hasRunningOperation;
 
   /// Reads only the Git state invalidated by ordinary external file changes.
   ///
@@ -1157,9 +1180,25 @@ final class RepositorySessionController
       await _startRepositoryMonitor(repository, generation);
       final refreshCoveredVersion = _automaticRefreshRequestVersion;
 
-      final historyRevisionSnapshot = await _reader.readHistoryRevisionSnapshot(
+      if (generation != _repositoryGeneration) return;
+      final previousRepository = state.repository;
+      if (previousRepository != null &&
+          previousRepository.id != repository.id) {
+        _requestedHistoryScope = GitHistoryScope.allBranches;
+      }
+      var historyScope = _requestedHistoryScope;
+      var historyRevisionSnapshot = await _reader.readHistoryRevisionSnapshot(
         repository,
+        scope: historyScope,
       );
+      if (generation != _repositoryGeneration) return;
+      if (historyScope.branchName != null && historyRevisionSnapshot.isEmpty) {
+        // The chosen branch was deleted or renamed.
+        _requestedHistoryScope = historyScope = GitHistoryScope.allBranches;
+        historyRevisionSnapshot = await _reader.readHistoryRevisionSnapshot(
+          repository,
+        );
+      }
       if (generation != _repositoryGeneration) return;
       // A failed open may leave another repository's snapshot in the state.
       final keepsHistoryView =
@@ -1244,6 +1283,7 @@ final class RepositorySessionController
         stashes: stashes,
         commits: commits,
         historyCommits: commits,
+        historyScope: historyScope,
         historyRevisionSnapshot: historyRevisionSnapshot,
         historyOffset: commits.length,
         hasMoreHistory: loadedHistory.length > commits.length,
@@ -1297,6 +1337,7 @@ final class RepositorySessionController
       if (generation != _repositoryGeneration) {
         return;
       }
+      _requestedHistoryScope = state.historyScope;
       state = state.copyWith(
         phase: RepositorySessionPhase.error,
         isDiffLoading: false,
@@ -1337,7 +1378,8 @@ final class RepositorySessionController
   ///
   /// 提交内容不可变，因此直接沿用已读取的详情，进行中的读取也继续有效。若停在
   /// 最新提交且出现了更新的提交，或所选提交已被改写、贮藏已删除，则返回 null，
-  /// 由调用方选择最新提交。
+  /// 由调用方选择最新提交。切换历史范围不算出现新提交；切到单个分支后，范围外的
+  /// 所选提交不再保留，贮藏除外。
   ///
   /// English: Carries the previous history view (ref, commit, file and Diff)
   /// into [refreshed].
@@ -1345,7 +1387,9 @@ final class RepositorySessionController
   /// Commits are immutable, so loaded details are reused and in-flight reads
   /// stay valid. Returns null, so the caller selects the newest commit, when the
   /// view was following a tip that moved, or when the selected commit was
-  /// rewritten or its stash dropped.
+  /// rewritten or its stash dropped. A scope change does not count as a moved
+  /// tip, but narrowing to a single branch drops a selection outside it,
+  /// except for stashes.
   RepositorySessionState? _preserveHistoryView(
     RepositorySessionState previous,
     RepositorySessionState refreshed,
@@ -1357,8 +1401,10 @@ final class RepositorySessionController
     if (objectId == null) {
       return refExists ? refreshed.copyWith(selectedRefId: refId) : null;
     }
+    final scopeChanged = previous.historyScope != refreshed.historyScope;
     final previousTip = previous.historyCommits.first.objectId;
-    if (refId == 'history' &&
+    if (!scopeChanged &&
+        refId == 'history' &&
         objectId == previousTip &&
         refreshed.historyCommits.firstOrNull?.objectId != previousTip) {
       return null;
@@ -1367,6 +1413,11 @@ final class RepositorySessionController
     bool isSelected(GitCommit commit) => commit.objectId == objectId;
     var commits = refreshed.commits;
     if (!commits.any(isSelected)) {
+      if (scopeChanged &&
+          refreshed.historyScope != GitHistoryScope.allBranches &&
+          !refreshed.stashes.any((stash) => stash.objectId == objectId)) {
+        return null;
+      }
       // Remote branches, tags and stashes can be previewed outside history.
       final isReferenced =
           refreshed.tags.any((tag) => tag.targetObjectId == objectId) ||
@@ -2724,6 +2775,25 @@ final class RepositorySessionController
     }
   }
 
+  /// 中文：切换历史范围，并让 Git 按新范围重新读取；仍在范围内的所选提交会保留。
+  /// 有 Git 操作运行时不切换；读取失败时进入错误状态并保留原范围。
+  ///
+  /// English: Switches the history scope and lets Git re-read it, keeping the
+  /// selected commit when it is still in range. Does nothing while a Git
+  /// operation runs. A failed read enters the error state with the old scope.
+  Future<void> setHistoryScope(GitHistoryScope scope) async {
+    if (!_isInsideTrackedGitTask) {
+      return _trackVoidGitTask(() => setHistoryScope(scope));
+    }
+    if (state.repository == null ||
+        _hasRunningOperation ||
+        scope == _requestedHistoryScope) {
+      return;
+    }
+    _requestedHistoryScope = scope;
+    await refresh(preserveHistoryView: true);
+  }
+
   /// 中文：继续读取下一页提交历史，并安全追加到当前提交图。
   ///
   /// English: Reads and appends the next history page without replacing the
@@ -2795,11 +2865,13 @@ final class RepositorySessionController
   }
 
   /// 中文：浏览左侧引用；选择分支会定位到分支尖端并加载该提交的文件改动，
-  /// “文件状态”会打开完整工作区，“历史”会恢复提交图。该操作不会切换当前检出的分支。
+  /// “文件状态”会打开完整工作区，“历史”会恢复提交图。历史只显示单个分支时，选择范围外
+  /// 的分支会切回所有分支。该操作不会切换当前检出的分支。
   ///
   /// English: Browses a sidebar ref. Branches focus their tip commit and load
   /// its changed files, while File Status opens the full workspace and History
-  /// restores the commit graph. This never checks out a branch.
+  /// restores the commit graph. Selecting a branch outside a single-branch
+  /// history switches back to all branches. This never checks out a branch.
   Future<void> selectReference(RepositoryRefViewData reference) async {
     if (!_isInsideTrackedGitTask) {
       return _trackVoidGitTask(() => selectReference(reference));
@@ -2911,6 +2983,39 @@ final class RepositorySessionController
       }
     }
     if (objectId == null || selectedRefId == null) return;
+
+    final isBranch =
+        reference.kind == RepositoryRefKind.localBranch ||
+        reference.kind == RepositoryRefKind.remoteBranch;
+    final isInRequestedScope =
+        (_requestedHistoryScope == GitHistoryScope.currentBranch &&
+            objectId == state.status?.branch.objectId) ||
+        (state.historyScope == _requestedHistoryScope &&
+            state.historyCommits.any((commit) => commit.objectId == objectId));
+    if (isBranch &&
+        _requestedHistoryScope != GitHistoryScope.allBranches &&
+        !isInRequestedScope &&
+        !_hasRunningOperation) {
+      // Publish the selection first: the reload keeps it, loads its details and
+      // still honors navigation that happens while Git is being read.
+      _commitGeneration++;
+      _commitDiffGeneration++;
+      state = state.copyWith(
+        selectedRefId: selectedRefId,
+        selectedCommitId: objectId,
+        commits: _commitsWithoutStashPreviews(),
+        commitChanges: const [],
+        commitAdditions: 0,
+        commitDeletions: 0,
+        isCommitLoading: false,
+        isCommitDiffLoading: false,
+        clearSelectedCommitFile: true,
+        clearCommitDiff: true,
+        clearMessage: true,
+      );
+      await setHistoryScope(GitHistoryScope.allBranches);
+      return;
+    }
 
     state = state.copyWith(
       selectedRefId: selectedRefId,
@@ -3330,8 +3435,8 @@ final class RepositorySessionController
   /// reading, this method rejects the stale result instead of letting a dialog
   /// render history from the previous workspace.
   ///
-  /// 中文：读取历史提交中所选文件的聚焦只读历史。它沿用当前已加载的多分支
-  /// 历史快照，并补入 [sourceCommitId] 以覆盖贮藏等临时预览；结果只属于请求
+  /// 中文：读取历史提交中所选文件的聚焦只读历史。它沿用当前历史范围（所有分支、
+  /// 当前分支或单个分支）已加载的快照，并补入 [sourceCommitId] 以覆盖贮藏等临时预览；结果只属于请求
   /// 开始时的仓库，若读取期间工作区关闭或切换了仓库，会拒绝过期结果。
   Future<List<GitFileHistoryEntry>> readFileHistory(
     String path, {
