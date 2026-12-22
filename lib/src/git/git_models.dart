@@ -371,6 +371,9 @@ final class GitConflictFileVersions {
     required this.workingText,
     required this.isBinary,
     required this.isTruncated,
+    this.workingBytes,
+    this.oursExists = true,
+    this.theirsExists = true,
   });
 
   final GitPath path;
@@ -380,6 +383,20 @@ final class GitConflictFileVersions {
   final String workingText;
   final bool isBinary;
   final bool isTruncated;
+
+  /// 中文：读取时工作区文件的原始字节，用于保存前确认文件未被其他程序修改；
+  /// 文件不存在时为 `null`。
+  /// English: The work-tree file's exact bytes when it was read, used to detect
+  /// edits by other programs before saving; `null` when the file is absent.
+  final List<int>? workingBytes;
+
+  /// 中文：索引 stage 2 是否存在；`false` 表示这一侧删除了文件。
+  /// English: Whether index stage 2 exists; `false` means that side deleted it.
+  final bool oursExists;
+
+  /// 中文：索引 stage 3 是否存在；`false` 表示这一侧删除了文件。
+  /// English: Whether index stage 3 exists; `false` means that side deleted it.
+  final bool theirsExists;
 }
 
 final class GitBranchStatus {
@@ -797,15 +814,21 @@ final class GitUnifiedDiff {
   final String text;
   final bool isTruncated;
 
-  /// 中文：此 Diff 是否同时修改了已有文件的模式（例如 executable bit）。
-  /// 新增/删除文件的模式头不属于该情况，因为它们是补丁语义的一部分。
+  /// 中文：此 Diff 是否同时修改了已有文件的模式（例如 executable bit）或类型
+  /// （例如普通文件变为符号链接，Git 会输出先删除再新增的两段补丁）。单独的
+  /// 新增/删除文件模式头不属于该情况，因为它们是补丁语义的一部分。
   ///
   /// English: Whether this diff also changes an existing file's mode, such as
-  /// its executable bit. New/deleted-file mode headers are excluded because
-  /// they are part of those patches' semantics.
+  /// its executable bit, or its type, such as a regular file becoming a symbolic
+  /// link, which Git prints as a deletion patch followed by a creation patch.
+  /// A lone new/deleted-file mode header is excluded because it is part of that
+  /// patch's semantics.
   bool get changesFileMode =>
       text.startsWith('old mode ') ||
       text.startsWith('new mode ') ||
       text.contains('\nold mode ') ||
-      text.contains('\nnew mode ');
+      text.contains('\nnew mode ') ||
+      // Content lines always start with a space, `+`, `-` or `\`, so a second
+      // header can only come from a type change.
+      text.contains('\ndiff --git ');
 }

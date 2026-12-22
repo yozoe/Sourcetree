@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -7,6 +9,7 @@ import 'package:git_desktop/src/app/git_desktop_app.dart';
 import 'package:git_desktop/src/app/git_desktop_theme.dart';
 import 'package:git_desktop/src/app/repository_push_dialog.dart';
 import 'package:git_desktop/src/app/repository_session.dart';
+import 'package:git_desktop/src/app/repository_view_mapper.dart';
 import 'package:git_desktop/src/git/git.dart';
 import 'package:git_desktop/src/presentation/presentation.dart';
 
@@ -612,5 +615,152 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 200));
     }
+  });
+
+  group('confirmed file actions', () {
+    late GitTestRepository repository;
+    late ProviderContainer container;
+
+    Future<void> openWorkspace(
+      WidgetTester tester,
+      Future<void> Function() prepare,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      container = ProviderContainer();
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const GitDesktopApp(isWorkspaceWindow: true),
+        ),
+      );
+      await tester.runAsync(() async {
+        repository = await GitTestRepository.create();
+        await prepare();
+        await container
+            .read(repositorySessionProvider.notifier)
+            .openRepository(repository.workingDirectory.path);
+      });
+      addTearDown(() => tester.runAsync(repository.dispose));
+      await tester.pumpAndSettle();
+    }
+
+    RepositorySessionState session() =>
+        container.read(repositorySessionProvider);
+    File file() => File('${repository.workingDirectory.path}/a.txt');
+    RepositoryOverviewCallbacks overview(WidgetTester tester) => tester
+        .widget<RepositoryOverview>(find.byType(RepositoryOverview))
+        .callbacks;
+
+    Future<void> waitFor(
+      WidgetTester tester,
+      String step,
+      bool Function() done,
+    ) async {
+      final clock = Stopwatch()..start();
+      while (!done()) {
+        if (clock.elapsed > const Duration(seconds: 20)) {
+          fail('Timed out waiting for: $step');
+        }
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump(const Duration(milliseconds: 10));
+      }
+    }
+
+    Future<void> close(WidgetTester tester) async {
+      await tester.pumpWidget(const SizedBox());
+      for (var i = 0; i < 30; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+    }
+
+    testWidgets('choosing a conflict side needs confirmation', (tester) async {
+      await openWorkspace(tester, () async {
+        await repository.writeFile('a.txt', 'base\n');
+        await repository.commit('Base');
+        await repository.runGit(['switch', '--create', 'topic']);
+        await repository.writeFile('a.txt', 'topic\n');
+        await repository.commit('Topic');
+        await repository.runGit(['switch', 'main']);
+        await repository.writeFile('a.txt', 'main\n');
+        await repository.commit('Main');
+        await repository.runGit(['merge', 'topic'], throwOnError: false);
+        await repository.writeFile('a.txt', 'merged by hand\n');
+      });
+      final change = mapRepositoryOverview(
+        session(),
+      ).repository!.changes.single;
+      void choose() => overview(tester).onConflictAction!(
+        change,
+        RepositoryConflictAction.useOurs,
+      );
+
+      choose();
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, '取消'));
+      await tester.pumpAndSettle();
+      expect(file().readAsStringSync(), 'merged by hand\n');
+      expect(session().status!.conflictedEntries, hasLength(1));
+
+      choose();
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('confirm-conflict-overwrite')),
+      );
+      await waitFor(
+        tester,
+        'the conflict to be resolved',
+        () => session().status!.conflictedEntries.isEmpty,
+      );
+      expect(file().readAsStringSync(), 'main\n');
+      await close(tester);
+    });
+
+    testWidgets('a hunk discard is dropped when the file changes behind it', (
+      tester,
+    ) async {
+      String body(Set<int> edited, {bool inserted = false}) => [
+        if (inserted) 'inserted',
+        for (var line = 1; line <= 40; line++)
+          edited.contains(line) ? 'edit $line' : 'line $line',
+        '',
+      ].join('\n');
+      await openWorkspace(tester, () async {
+        await repository.writeFile('a.txt', body({}));
+        await repository.commit('Base');
+        await repository.writeFile('a.txt', body({20, 36}));
+      });
+      final controller = container.read(repositorySessionProvider.notifier);
+      final change = mapRepositoryOverview(
+        session(),
+      ).repository!.changes.single;
+      await tester.runAsync(() => controller.selectChange(change));
+      await tester.pumpAndSettle();
+      expect(session().diff, isNotNull);
+
+      overview(tester).onDiffHunkAction!(RepositoryDiffHunkAction.discard, 1);
+      await tester.pumpAndSettle();
+      // A new first hunk makes index 1 point at a different edit.
+      final next = body({20, 36}, inserted: true);
+      await tester.runAsync(() async {
+        await file().writeAsString(next);
+        await controller.selectChange(change);
+      });
+      await tester.pump();
+      await tester.tap(find.widgetWithText(FilledButton, '放弃区块'));
+      await waitFor(
+        tester,
+        'the refusal message',
+        () => find.textContaining('区块或文件状态已变化').evaluate().isNotEmpty,
+      );
+      expect(file().readAsStringSync(), next);
+      await close(tester);
+    });
   });
 }

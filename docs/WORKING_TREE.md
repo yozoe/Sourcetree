@@ -61,6 +61,8 @@ git --no-optional-locks --literal-pathspecs diff --no-color --no-ext-diff --no-t
 ## 4. 按区块暂存、取消暂存和丢弃
 
 区块操作都基于界面上已经读取到的那份 Diff 字节：从中取出文件头和所选区块，组成一个最小补丁，交给 `git apply`。
+补丁不含其他区块，因此区块头两侧的起始行都改写为目标内容的真实行号，避免内容重复的文件匹配到别处；
+同时使用 `--whitespace=nowarn`，不让 `apply.whitespace` 配置改写内容。
 
 | 操作 | 命令 | 影响 |
 | --- | --- | --- |
@@ -73,7 +75,8 @@ git --no-optional-locks --literal-pathspecs diff --no-color --no-ext-diff --no-t
 
 - 补丁上下文必须与当前文件一致。读取 Diff 后文件或索引又发生变化时，`git apply` 会拒绝，
   界面提示刷新后重试，不会把区块应用到错误的位置。
-- Diff 被截断、或者同时修改了文件模式（如可执行位）时，拒绝按区块操作，只能按整个文件处理。
+- 工作区和暂存区的区块在执行前会重读 Diff，与界面上的字节不一致时不执行；需要确认的操作还会核对确认前后是同一份 Diff。
+- Diff 被截断、同时修改了文件模式（如可执行位）或文件类型（如变为符号链接）时，拒绝按区块操作，只能按整个文件处理。
 - 暂存区块只接受未暂存列表的 Diff。
 - 丢弃区块会改动工作区文件，执行前需要用户确认。
 
@@ -107,12 +110,14 @@ git --no-optional-locks --literal-pathspecs diff --no-color --no-ext-diff --no-t
 识别出正在进行的操作（`MERGE_HEAD`、`rebase-merge/` 等）。界面提供：
 
 - 选择使用“我方”或“对方”版本（`git checkout --ours/--theirs`）并标记为已解决，
-  或用 `git checkout --merge` 恢复带冲突标记的合并结果；
-- 内置的冲突解决对话框，逐块选择或手工编辑；二进制文件只能整体选择一方；
+  或用 `git checkout --merge` 恢复带冲突标记的合并结果；这些操作会覆盖手工合并内容，执行前需要确认。
+  所选一侧在索引中没有对应阶段时，表示它删除了文件，改用 `git rm` 删除；
+- 内置的冲突解决对话框，逐块选择或手工编辑；二进制文件只能整体选择一方。
+  保存时结果仍含冲突标记会要求确认；文件与打开对话框时读取的字节不同则拒绝覆盖，并可复制编辑结果；
 - 继续或中止当前操作。
 
 ## 8. 测试
 
 - 状态解析：`test/git/git_status_parser_test.dart`，覆盖特殊文件名、重命名、未合并条目。
-- 区块暂存/丢弃、上下文过期被拒绝、模式变化被拒绝、提交范围：`test/git/git_repository_writer_test.dart` 等真实仓库测试。
+- 首个、中间和最后区块的暂存/丢弃、重复内容定位、上下文过期被拒绝、模式和类型变化被拒绝、提交范围：`test/git/git_repository_writer_test.dart` 等真实仓库测试。
 - 文件列表、多选、拖动和 Diff 视图：`test/presentation/repository_overview_uncommitted_test.dart`、`test/widget_test.dart`。

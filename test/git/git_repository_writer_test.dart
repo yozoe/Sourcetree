@@ -757,6 +757,159 @@ while true; do sleep 1; done
     },
   );
 
+  group('one hunk of several', () {
+    const editedLines = [3, 20, 36];
+    String body(Iterable<int> edited) =>
+        '${List<String>.generate(40, (index) => edited.contains(index + 1) ? 'edit ${index + 1}' : 'line ${index + 1}').join('\n')}\n';
+    Future<String> workTree() =>
+        File('${fixture.workingDirectory.path}/README.md').readAsString();
+    Future<String> index() async =>
+        (await fixture.runGit(['show', ':README.md'])).stdout.toString();
+
+    for (var hunk = 0; hunk < editedLines.length; hunk++) {
+      final others = [...editedLines]..removeAt(hunk);
+      for (final action in ['stage', 'discard', 'unstage', 'revert commit']) {
+        test('$action touches only hunk $hunk', () async {
+          await fixture.writeFile('README.md', body(const []));
+          final base = await fixture.commit('Base');
+          await fixture.writeFile('README.md', body(editedLines));
+          final repository = (await inspector.inspect(
+            fixture.workingDirectory.path,
+          ))!;
+          switch (action) {
+            case 'stage':
+              await writer.stageDiffHunk(
+                repository,
+                diff: await reader.readUnifiedDiff(
+                  repository,
+                  path: 'README.md',
+                ),
+                hunkIndex: hunk,
+              );
+              expect(await index(), body([editedLines[hunk]]));
+              expect(await workTree(), body(editedLines));
+            case 'discard':
+              await writer.revertDiffHunk(
+                repository,
+                diff: await reader.readUnifiedDiff(
+                  repository,
+                  path: 'README.md',
+                ),
+                hunkIndex: hunk,
+              );
+              expect(await workTree(), body(others));
+              expect(await index(), body(const []));
+            case 'unstage':
+              await fixture.runGit(['add', 'README.md']);
+              await writer.revertDiffHunk(
+                repository,
+                diff: await reader.readUnifiedDiff(
+                  repository,
+                  path: 'README.md',
+                  source: GitDiffSource.staged,
+                ),
+                hunkIndex: hunk,
+              );
+              expect(await index(), body(others));
+              expect(await workTree(), body(editedLines));
+            case _:
+              final changed = await fixture.commit('Edit');
+              await writer.revertDiffHunk(
+                repository,
+                diff: await reader.readCommitUnifiedDiff(
+                  repository,
+                  objectId: changed,
+                  parentObjectId: base,
+                  path: 'README.md',
+                ),
+                hunkIndex: hunk,
+              );
+              expect(await workTree(), body(others));
+          }
+        });
+      }
+    }
+
+    // Identical blocks give every hunk the same context, so only correct line
+    // numbers can keep a hunk on its own block once earlier hunks are left out.
+    String blocks({bool inserted = false, int? edited}) => [
+      if (inserted) ...List.generate(7, (index) => 'new ${index + 1}'),
+      for (var block = 0; block < 20; block++) ...[
+        'a',
+        'b',
+        'c',
+        block == edited ? 'X' : 'd',
+        'e',
+        'f',
+        'g',
+      ],
+      '',
+    ].join('\n');
+
+    test('repeated content is staged at its own position', () async {
+      await fixture.writeFile('README.md', blocks());
+      await fixture.commit('Base');
+      await fixture.writeFile('README.md', blocks(inserted: true, edited: 8));
+      final repository = (await inspector.inspect(
+        fixture.workingDirectory.path,
+      ))!;
+      await writer.stageDiffHunk(
+        repository,
+        diff: await reader.readUnifiedDiff(repository, path: 'README.md'),
+        hunkIndex: 1,
+      );
+      expect(await index(), blocks(edited: 8));
+    });
+
+    test('repeated content is discarded at its own position', () async {
+      await fixture.writeFile('README.md', blocks());
+      await fixture.commit('Base');
+      await fixture.writeFile('README.md', blocks(inserted: true, edited: 8));
+      final repository = (await inspector.inspect(
+        fixture.workingDirectory.path,
+      ))!;
+      await writer.revertDiffHunk(
+        repository,
+        diff: await reader.readUnifiedDiff(repository, path: 'README.md'),
+        hunkIndex: 1,
+      );
+      expect(await workTree(), blocks(inserted: true));
+    });
+
+    test('whitespace settings never rewrite the staged hunk', () async {
+      await fixture.runGit(['config', 'apply.whitespace', 'fix']);
+      await fixture.writeFile('README.md', 'one\ntwo\n');
+      await fixture.commit('Base');
+      await fixture.writeFile('README.md', 'one\ntwo  \n');
+      final repository = (await inspector.inspect(
+        fixture.workingDirectory.path,
+      ))!;
+      await writer.stageDiffHunk(
+        repository,
+        diff: await reader.readUnifiedDiff(repository, path: 'README.md'),
+        hunkIndex: 0,
+      );
+      expect(await index(), 'one\ntwo  \n');
+    });
+
+    test('a file replaced by a symbolic link is refused', () async {
+      await fixture.writeFile('README.md', 'one\n');
+      await fixture.commit('Base');
+      final path = '${fixture.workingDirectory.path}/README.md';
+      await File(path).delete();
+      await Link(path).create('elsewhere');
+      final repository = (await inspector.inspect(
+        fixture.workingDirectory.path,
+      ))!;
+      final diff = await reader.readUnifiedDiff(repository, path: 'README.md');
+      await expectLater(
+        writer.stageDiffHunk(repository, diff: diff, hunkIndex: 0),
+        throwsArgumentError,
+      );
+      expect(await index(), 'one\n');
+    });
+  });
+
   test('discards one working-tree hunk without touching another hunk', () async {
     await fixture.writeFile(
       'README.md',
@@ -989,6 +1142,87 @@ while true; do sleep 1; done
       'main version\n',
     );
   });
+
+  for (final useOurs in [true, false]) {
+    test('choosing the deleted side removes the file, ours=$useOurs', () async {
+      await fixture.writeFile('conflict.txt', 'base\n');
+      await fixture.commit('Base');
+      await fixture.runGit(['switch', '--create', 'feature']);
+      Future<void> change({required bool delete}) async {
+        if (delete) {
+          await fixture.runGit(['rm', 'conflict.txt']);
+        } else {
+          await fixture.writeFile('conflict.txt', 'edited\n');
+        }
+        await fixture.commit('Change');
+      }
+
+      await change(delete: !useOurs);
+      await fixture.runGit(['switch', 'main']);
+      await change(delete: useOurs);
+      await fixture.runGit([
+        'merge',
+        '--no-edit',
+        'feature',
+      ], throwOnError: false);
+      final repository = (await inspector.inspect(
+        fixture.workingDirectory.path,
+      ))!;
+      final entry = (await reader.readStatus(repository)).entries.single;
+      final versions = await reader.readConflictFileVersions(repository, entry);
+      expect(versions.oursExists, !useOurs);
+      expect(versions.theirsExists, useOurs);
+
+      await writer.resolveConflictUsingSide(
+        repository,
+        entry.path,
+        useOurs: useOurs,
+      );
+
+      expect((await reader.readStatus(repository)).conflictedEntries, isEmpty);
+      expect(
+        await File('${fixture.workingDirectory.path}/conflict.txt').exists(),
+        isFalse,
+      );
+      expect(
+        (await fixture.runGit(['ls-files'])).stdout.toString(),
+        isNot(contains('conflict.txt')),
+      );
+    });
+  }
+
+  for (final change in ['edited', 'deleted', 'unchanged']) {
+    test('conflict result respects a file $change meanwhile', () async {
+      final repository = await _createContentConflict(fixture, inspector);
+      final entry = (await reader.readStatus(repository)).entries.single;
+      final versions = await reader.readConflictFileVersions(repository, entry);
+      final file = File('${fixture.workingDirectory.path}/conflict.txt');
+      if (change == 'edited') await file.writeAsString('from my editor\n');
+      if (change == 'deleted') await file.delete();
+
+      final save = writer.resolveConflictWithContent(
+        repository,
+        entry.path,
+        'from the dialog\n',
+        expected: versions,
+      );
+      if (change == 'unchanged') {
+        await save;
+        expect(await file.readAsString(), 'from the dialog\n');
+        return;
+      }
+      await expectLater(save, throwsA(isA<GitException>()));
+      expect(
+        (await reader.readStatus(repository)).conflictedEntries,
+        hasLength(1),
+      );
+      if (change == 'edited') {
+        expect(await file.readAsString(), 'from my editor\n');
+      } else {
+        expect(await file.exists(), isFalse);
+      }
+    });
+  }
 
   test('writes and stages a custom internal Diff conflict result', () async {
     final repository = await _createContentConflict(fixture, inspector);
@@ -3024,6 +3258,40 @@ index 0000000..0000000 100644
       expect(await File(firstPath).readAsString(), 'concurrent user content\n');
     },
   );
+
+  for (final change in ['commit', 'branch']) {
+    test('interactive rebase refuses a $change added meanwhile', () async {
+      await fixture.writeFile('a.txt', 'a\n');
+      final base = await fixture.commit('Base');
+      await fixture.writeFile('b.txt', 'b\n');
+      await fixture.commit('Listed');
+      final repository = (await inspector.inspect(
+        fixture.workingDirectory.path,
+      ))!;
+      final todo = await reader.readInteractiveRebaseTodo(
+        repository,
+        upstreamObjectId: base,
+      );
+      if (change == 'commit') {
+        await fixture.writeFile('late.txt', 'late\n');
+        await fixture.commit('Late');
+      } else {
+        await fixture.runGit(['switch', '--create', 'other']);
+      }
+      final before = (await fixture.runGit(['rev-parse', 'HEAD'])).stdout;
+
+      await expectLater(
+        writer.interactiveRebaseOnto(
+          repository,
+          objectId: base,
+          instructions: todo,
+          expectedBranch: 'main',
+        ),
+        throwsA(isA<GitException>()),
+      );
+      expect((await fixture.runGit(['rev-parse', 'HEAD'])).stdout, before);
+    });
+  }
 
   test('uses the edited interactive rebase todo order and actions', () async {
     await fixture.writeFile('README.md', '# Base\n');

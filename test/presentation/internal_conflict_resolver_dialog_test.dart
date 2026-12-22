@@ -34,7 +34,7 @@ void main() {
   ) async {
     await tester.binding.setSurfaceSize(const Size(1200, 800));
     addTearDown(() => tester.binding.setSurfaceSize(null));
-    String? savedResult;
+    ConflictResolverResult? savedResult;
 
     await tester.pumpWidget(
       MaterialApp(
@@ -42,7 +42,7 @@ void main() {
         home: Builder(
           builder: (context) => FilledButton(
             onPressed: () async {
-              savedResult = await showDialog<String>(
+              savedResult = await showDialog<ConflictResolverResult>(
                 context: context,
                 builder: (context) => const InternalConflictResolverDialog(
                   path: 'lib/example.dart',
@@ -87,7 +87,77 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('save-conflict-result')));
     await tester.pumpAndSettle();
 
-    expect(savedResult, 'same\nmerged\n');
+    expect((savedResult as ConflictResolverContent).text, 'same\nmerged\n');
+  });
+
+  test('recognises only lines that open or close a conflict block', () {
+    expect(hasConflictMarkers('a\n<<<<<<< HEAD\nb\n'), isTrue);
+    expect(hasConflictMarkers('a\r\n>>>>>>>\r\nb'), isTrue);
+    expect(hasConflictMarkers('Title\n=======\ntext\n'), isFalse);
+    expect(hasConflictMarkers('a <<<<<<< b\n<<<<<<<<<\n'), isFalse);
+  });
+
+  Future<ConflictResolverResult? Function()> open(
+    WidgetTester tester, {
+    String workingText = '<<<<<<< HEAD\na\n=======\nb\n>>>>>>> x\n',
+    bool theirsExists = true,
+  }) async {
+    await tester.binding.setSurfaceSize(const Size(1200, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    ConflictResolverResult? result;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => FilledButton(
+            onPressed: () async => result = await showDialog(
+              context: context,
+              builder: (context) => InternalConflictResolverDialog(
+                path: 'a.txt',
+                currentBranch: 'main',
+                oursText: 'a\n',
+                theirsText: theirsExists ? 'b\n' : '',
+                workingText: workingText,
+                theirsExists: theirsExists,
+              ),
+            ),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    return () => result;
+  }
+
+  testWidgets('asks before saving text with conflict markers', (tester) async {
+    final result = await open(tester);
+    final save = find.byKey(const ValueKey('save-conflict-result'));
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('返回编辑'));
+    await tester.pumpAndSettle();
+    expect(save, findsOneWidget);
+    expect(result(), isNull);
+
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('confirm-conflict-markers')));
+    await tester.pumpAndSettle();
+    expect(
+      (result() as ConflictResolverContent).text,
+      contains('<<<<<<< HEAD'),
+    );
+  });
+
+  testWidgets('taking a deleted side returns a deletion, not empty text', (
+    tester,
+  ) async {
+    final result = await open(tester, theirsExists: false);
+    expect(find.textContaining('（删除文件）'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('use-theirs-version')));
+    await tester.pumpAndSettle();
+    expect((result() as ConflictResolverDeletedSide).useOurs, isFalse);
   });
 
   testWidgets('prevents saving binary conflict contents', (tester) async {

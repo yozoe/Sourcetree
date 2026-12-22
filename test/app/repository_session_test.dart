@@ -4897,6 +4897,36 @@ while true; do sleep 1; done
     },
   );
 
+  test('hunk actions refuse a file that changed since it was read', () async {
+    final repository = await GitTestRepository.create();
+    addTearDown(repository.dispose);
+    await repository.writeFile('README.md', 'one\n');
+    await repository.commit('Base');
+    await repository.writeFile('README.md', 'one\ntwo\n');
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final controller = container.read(repositorySessionProvider.notifier);
+    await controller.openRepository(repository.workingDirectory.path);
+    RepositorySessionState state() => container.read(repositorySessionProvider);
+    await controller.selectChange(
+      mapRepositoryOverview(state()).repository!.changes.single,
+    );
+    await repository.writeFile('README.md', 'zero\none\ntwo\n');
+
+    expect(await controller.revertSelectedDiffHunk(0), isFalse);
+    expect(state().phase, RepositorySessionPhase.ready);
+    expect(state().diff!.text, contains('+zero'));
+    expect(
+      await File(
+        '${repository.workingDirectory.path}/README.md',
+      ).readAsString(),
+      'zero\none\ntwo\n',
+    );
+    await repository.writeFile('README.md', 'one\ntwo\nthree\n');
+    expect(await controller.stageSelectedDiffHunk(0), isFalse);
+    expect(state().status!.stagedEntries, isEmpty);
+  });
+
   test('marks conflict side selection uncertain when refresh fails', () async {
     final repository = await GitTestRepository.create();
     addTearDown(repository.dispose);

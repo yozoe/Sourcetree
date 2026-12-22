@@ -2139,17 +2139,75 @@ class _RepositoryWorkspaceScreenState
       ).showSnackBar(const SnackBar(content: Text('请选择一个仍处于未解决状态的冲突文件。')));
       return;
     }
-    final change = selected.single;
-    final resolved = await controller.resolveConflict(change, action);
-    if (!mounted) return;
+    await _resolveConflictWithConfirmation(selected.single, action);
+  }
+
+  /// Resolves one conflicted file directly through Git and reports the result.
+  /// Actions that overwrite the work-tree file ask for confirmation first.
+  ///
+  /// 中文：直接通过 Git 处理一个冲突文件并提示结果；会覆盖工作区文件的操作先请用户
+  /// 确认。
+  Future<void> _resolveConflictWithConfirmation(
+    RepositoryChangeViewData change,
+    RepositoryConflictAction action,
+  ) async {
+    final session = ref.read(repositorySessionProvider);
     final labels = conflictVersionLabels(
       session.operationState,
       currentBranch: session.status?.branch.head ?? '当前分支',
     );
+    final (String, String)? confirmation = switch (action) {
+      RepositoryConflictAction.useOurs => (
+        '使用${labels.$1}',
+        '将用${labels.$1}覆盖 ${change.path} 并标记为已解决；如果该版本删除了此文件，文件会被删除。',
+      ),
+      RepositoryConflictAction.useTheirs => (
+        '使用${labels.$2}',
+        '将用${labels.$2}覆盖 ${change.path} 并标记为已解决；如果该版本删除了此文件，文件会被删除。',
+      ),
+      RepositoryConflictAction.restartMerge => (
+        '重新合并',
+        '将重新生成 ${change.path} 带冲突标记的合并内容。',
+      ),
+      _ => null,
+    };
+    if (confirmation != null) {
+      final approved = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(confirmation.$1),
+          content: SingleChildScrollView(
+            child: Text('${confirmation.$2}\n\n你在该文件中已做的手工合并会永久丢失，无法恢复。'),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              key: const ValueKey('confirm-conflict-overwrite'),
+              style: FilledButton.styleFrom(
+                backgroundColor: Theme.of(context).colorScheme.error,
+                foregroundColor: Theme.of(context).colorScheme.onError,
+              ),
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('覆盖文件'),
+            ),
+          ],
+        ),
+      );
+      if (approved != true || !mounted) return;
+    }
+    final resolved = await ref
+        .read(repositorySessionProvider.notifier)
+        .resolveConflict(change, action);
+    if (!mounted) return;
     final success = switch (action) {
       RepositoryConflictAction.useOurs => '已使用${labels.$1}解决 ${change.path}。',
       RepositoryConflictAction.useTheirs => '已使用${labels.$2}解决 ${change.path}。',
       RepositoryConflictAction.markResolved => '已将 ${change.path} 标记为已解决。',
+      RepositoryConflictAction.restartMerge => '已重新生成 ${change.path} 的合并内容。',
+      RepositoryConflictAction.markUnresolved => '已将 ${change.path} 标记为未解决。',
       _ => '已解决 ${change.path}。',
     };
     ScaffoldMessenger.of(context)
@@ -3086,6 +3144,7 @@ class _RepositoryWorkspaceScreenState
     final completed = await controller.interactiveRebaseOntoCommit(
       commit.oid,
       instructions: instructions,
+      expectedBranch: branchName,
     );
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
@@ -4217,7 +4276,7 @@ class _RepositoryWorkspaceScreenState
   ) async {
     final controller = ref.read(repositorySessionProvider.notifier);
     if (action != RepositoryConflictAction.launchInternalDiffTool) {
-      await controller.resolveConflict(change, action);
+      await _resolveConflictWithConfirmation(change, action);
       return;
     }
 
@@ -4235,7 +4294,7 @@ class _RepositoryWorkspaceScreenState
       operation,
       currentBranch: branch ?? '当前分支',
     );
-    final result = await showDialog<String>(
+    final result = await showDialog<ConflictResolverResult>(
       context: context,
       barrierDismissible: false,
       builder: (context) => InternalConflictResolverDialog(
@@ -4248,13 +4307,26 @@ class _RepositoryWorkspaceScreenState
         theirsLabel: labels.$2,
         isBinary: versions.isBinary,
         isTruncated: versions.isTruncated,
+        oursExists: versions.oursExists,
+        theirsExists: versions.theirsExists,
       ),
     );
     if (result == null || !mounted) return;
+    if (result is ConflictResolverDeletedSide) {
+      await _resolveConflictWithConfirmation(
+        change,
+        result.useOurs
+            ? RepositoryConflictAction.useOurs
+            : RepositoryConflictAction.useTheirs,
+      );
+      return;
+    }
 
+    final content = (result as ConflictResolverContent).text;
     final resolved = await controller.resolveConflictWithContent(
       change,
-      result,
+      content,
+      expected: versions,
     );
     if (!mounted) return;
     ScaffoldMessenger.of(context)
@@ -4264,6 +4336,16 @@ class _RepositoryWorkspaceScreenState
           content: Text(
             resolved ? '已保存 ${change.path} 并标记为已解决。' : '未能保存冲突结果，请查看仓库错误信息。',
           ),
+          // The dialog is gone, so a failed save must not lose the edits.
+          duration: Duration(seconds: resolved ? 4 : 20),
+          action: resolved
+              ? null
+              : SnackBarAction(
+                  label: '复制合并结果',
+                  onPressed: () => unawaited(
+                    Clipboard.setData(ClipboardData(text: content)),
+                  ),
+                ),
         ),
       );
   }
@@ -5123,6 +5205,8 @@ class _RepositoryWorkspaceScreenState
     int hunkIndex,
   ) async {
     if (hunkIndex < 0) return;
+    // The session may refresh while a confirmation is open, so later steps
+    // compare against the Diff the user is looking at now.
     final session = ref.read(repositorySessionProvider);
     if (action == RepositoryDiffHunkAction.discard) {
       final change = session.selectedChange;
@@ -5185,9 +5269,15 @@ class _RepositoryWorkspaceScreenState
         hunkIndex,
       ),
       RepositoryDiffHunkAction.discard || RepositoryDiffHunkAction.unstage =>
-        await controller.revertSelectedDiffHunk(hunkIndex),
+        await controller.revertSelectedDiffHunk(
+          hunkIndex,
+          expectedDiff: session.diff,
+        ),
       RepositoryDiffHunkAction.revertCommitted =>
-        await controller.revertSelectedCommitDiffHunk(hunkIndex),
+        await controller.revertSelectedCommitDiffHunk(
+          hunkIndex,
+          expectedDiff: session.commitDiff,
+        ),
     };
     if (!mounted) return;
     if (succeeded) {

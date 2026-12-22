@@ -676,10 +676,16 @@ final class GitRepositoryWriter {
         'A diff that changes file mode cannot be safely staged by hunk.',
       );
     }
-    final patch = _singleHunkPatch(diff.bytes, hunkIndex);
+    final patch = _singleHunkPatch(diff.bytes, hunkIndex, reverse: false);
     final result = await runner.run(
       GitInvocation(
-        arguments: const ['--no-pager', 'apply', '--cached'],
+        arguments: const [
+          '--no-pager',
+          'apply',
+          // apply.whitespace must not rewrite the user's content.
+          '--whitespace=nowarn',
+          '--cached',
+        ],
         workingDirectory: repository.commandDirectory,
         stdinBytes: patch,
         outputLimit: const GitOutputLimit(
@@ -720,12 +726,13 @@ final class GitRepositoryWriter {
         'A diff that changes file mode cannot be safely reverted by hunk.',
       );
     }
-    final patch = _singleHunkPatch(diff.bytes, hunkIndex);
+    final patch = _singleHunkPatch(diff.bytes, hunkIndex, reverse: true);
     final result = await runner.run(
       GitInvocation(
         arguments: [
           '--no-pager',
           'apply',
+          '--whitespace=nowarn',
           '--reverse',
           if (diff.source == GitDiffSource.staged) '--cached',
         ],
@@ -793,13 +800,41 @@ final class GitRepositoryWriter {
   }
 
   /// Chooses one side of an unmerged path and stages that choice as resolved.
-  /// 中文：选择冲突文件的“我的”或“他们的”版本，并将该选择标记为已解决。
+  /// A side without an index stage deleted the file, so choosing it removes the
+  /// file instead.
+  /// 中文：选择冲突文件的“我的”或“他们的”版本，并将该选择标记为已解决；某一侧
+  /// 没有对应的索引阶段表示它删除了文件，选择它会删除该文件。
   Future<void> resolveConflictUsingSide(
     GitRepository repository,
     GitPath path, {
     required bool useOurs,
   }) async {
     final displayPath = _requireUtf8Path(path);
+    final stages = await _readUnmergedStages(repository, displayPath);
+    if (stages.isEmpty) {
+      throw const GitException('该文件已不处于冲突状态，未做修改。请刷新后重试。');
+    }
+    if (!stages.contains(useOurs ? 2 : 3)) {
+      final removal = await runner.run(
+        GitInvocation(
+          arguments: [
+            '--no-pager',
+            '--literal-pathspecs',
+            'rm',
+            '--quiet',
+            '--',
+            displayPath,
+          ],
+          workingDirectory: repository.commandDirectory,
+          outputLimit: const GitOutputLimit(
+            stdoutBytes: 256 * 1024,
+            stderrBytes: 512 * 1024,
+          ),
+        ),
+      );
+      removal.throwIfFailed(operation: 'Choosing the deleted conflict side');
+      return;
+    }
     final result = await runner.run(
       GitInvocation(
         arguments: [
@@ -819,6 +854,43 @@ final class GitRepositoryWriter {
     );
     result.throwIfFailed(operation: 'Choosing conflict side');
     await stagePath(repository, path);
+  }
+
+  /// Reads which index stages an unmerged path still has.
+  /// 中文：读取未合并路径在索引中仍存在的阶段编号。
+  Future<Set<int>> _readUnmergedStages(
+    GitRepository repository,
+    String displayPath,
+  ) async {
+    final result = await runner.run(
+      GitInvocation(
+        arguments: [
+          '--no-pager',
+          '--literal-pathspecs',
+          'ls-files',
+          '--unmerged',
+          '-z',
+          '--',
+          displayPath,
+        ],
+        workingDirectory: repository.commandDirectory,
+        outputLimit: const GitOutputLimit(
+          stdoutBytes: 256 * 1024,
+          stderrBytes: 512 * 1024,
+        ),
+      ),
+    );
+    result.throwIfFailed(operation: 'Reading conflict stages');
+    // Each record is `<mode> <object> <stage>\t<path>`.
+    final record = RegExp(r'^\d+ [0-9a-f]+ ([123])\t');
+    return {
+      for (final line
+          in utf8
+              .decode(result.stdoutBytes, allowMalformed: true)
+              .split('\u0000'))
+        if (record.firstMatch(line) case final match?)
+          int.parse(match.group(1)!),
+    };
   }
 
   /// Restores Git's conflict-marker merge result for an unmerged path.
@@ -875,15 +947,18 @@ final class GitRepositoryWriter {
     result.throwIfFailed(operation: 'Marking conflict unresolved');
   }
 
-  /// 中文：将内部 Diff 中编辑的 UTF-8 结果安全写回工作区，并暂存为已解决。
+  /// 中文：将内部 Diff 中编辑的 UTF-8 结果安全写回工作区，并暂存为已解决。提供
+  /// [expected] 时，若文件已与当初读取的字节不同则拒绝写入。
   ///
   /// English: Safely writes the UTF-8 result edited in the internal Diff back
-  /// to the work tree and stages it as resolved.
+  /// to the work tree and stages it as resolved. When [expected] is given, the
+  /// write is refused if the file no longer matches the bytes it was read with.
   Future<void> resolveConflictWithContent(
     GitRepository repository,
     GitPath path,
-    String content,
-  ) async {
+    String content, {
+    GitConflictFileVersions? expected,
+  }) async {
     final root = repository.workTreeRoot;
     if (root == null) {
       throw const GitException('A working tree is required.');
@@ -903,6 +978,11 @@ final class GitRepositoryWriter {
             targetType != FileSystemEntityType.notFound)) {
       throw const GitException('The conflicted path is not a regular file.');
     }
+    final expectedBytes = expected?.workingBytes;
+    if (expected != null &&
+        (targetType == FileSystemEntityType.file) != (expectedBytes != null)) {
+      throw const GitException(_externallyChangedMessage);
+    }
     final parent = Directory(path_utils.dirname(target));
     final canonicalParent = await parent.resolveSymbolicLinks();
     if (canonicalParent != canonicalRoot &&
@@ -914,6 +994,7 @@ final class GitRepositoryWriter {
         directoryPath: canonicalParent,
         fileName: path_utils.basename(target),
         bytes: utf8.encode(content),
+        expectedExistingBytes: expectedBytes,
         beforePublicationForTesting: beforeConflictResultPublicationForTesting,
       );
     } else {
@@ -2176,11 +2257,21 @@ final class GitRepositoryWriter {
   /// Starts an interactive rebase using the user-edited [instructions]. The
   /// generated temporary todo file is copied into Git's sequence-editor path
   /// and removed when the Git process completes.
-  /// 中文：使用用户编辑后的 [instructions] 启动交互式变基；临时 todo 文件会复制给 Git 并在结束后删除。
+  ///
+  /// The edited list replaces Git's own, so a commit missing from it would
+  /// silently leave the branch. The rebase is therefore refused when the
+  /// branch no longer holds exactly the listed commits, or when
+  /// [expectedBranch] is given and is no longer checked out.
+  ///
+  /// 中文：使用用户编辑后的 [instructions] 启动交互式变基；临时 todo 文件会复制给
+  /// Git 并在结束后删除。编辑后的列表会取代 Git 自己生成的列表，缺少的提交会从
+  /// 分支上消失，因此分支上的提交与列表不完全一致，或当前分支已不是指定的
+  /// [expectedBranch] 时会拒绝执行。
   Future<void> interactiveRebaseOnto(
     GitRepository repository, {
     required String objectId,
     required List<GitInteractiveRebaseInstruction> instructions,
+    String? expectedBranch,
     GitCancellationToken? cancellationToken,
   }) async {
     final normalizedId = _requireCommitId(objectId);
@@ -2219,6 +2310,13 @@ final class GitRepositoryWriter {
         '$action $id ${instruction.subject.replaceAll(RegExp(r'[\r\n]+'), ' ')}',
       );
     }
+    await _requireUnchangedRebaseRange(
+      repository,
+      upstreamId: normalizedId,
+      expectedIds: seen,
+      expectedBranch: expectedBranch,
+      cancellationToken: cancellationToken,
+    );
     final temporaryDirectory = await Directory.systemTemp.createTemp(
       'git-desktop-rebase-',
     );
@@ -2242,6 +2340,51 @@ final class GitRepositoryWriter {
         // A stale temp todo has no repository effect and will be cleaned by
         // the operating system later.
       }
+    }
+  }
+
+  /// Throws when the commits an interactive rebase would replay are no longer
+  /// exactly [expectedIds], or another branch is checked out.
+  ///
+  /// 中文：交互式变基将重放的提交不再与 [expectedIds] 完全一致，或当前检出了其他
+  /// 分支时抛出异常。
+  Future<void> _requireUnchangedRebaseRange(
+    GitRepository repository, {
+    required String upstreamId,
+    required Set<String> expectedIds,
+    required String? expectedBranch,
+    required GitCancellationToken? cancellationToken,
+  }) async {
+    const changed = GitException('分支在编辑变基列表期间发生了变化，未执行变基。请刷新后重新打开交互式变基。');
+    Future<String> read(List<String> arguments) async {
+      final result = await runner.run(
+        GitInvocation(
+          arguments: ['--no-pager', ...arguments],
+          workingDirectory: repository.commandDirectory,
+          cancellationToken: cancellationToken,
+          outputLimit: const GitOutputLimit(
+            stdoutBytes: 8 * 1024 * 1024,
+            stderrBytes: 512 * 1024,
+          ),
+        ),
+      );
+      result.throwIfFailed(operation: 'Checking interactive rebase range');
+      if (result.stdoutTruncated) throw changed;
+      return utf8.decode(result.stdoutBytes, allowMalformed: true);
+    }
+
+    if (expectedBranch != null) {
+      final head = await read(['rev-parse', '--symbolic-full-name', 'HEAD']);
+      if (head.trim() != 'refs/heads/$expectedBranch') throw changed;
+    }
+    final currentIds = const LineSplitter()
+        .convert(
+          await read(['rev-list', '--no-merges', '$upstreamId..HEAD', '--']),
+        )
+        .toSet();
+    if (currentIds.length != expectedIds.length ||
+        !currentIds.containsAll(expectedIds)) {
+      throw changed;
     }
   }
 
@@ -3669,9 +3812,7 @@ final class _MacOsAtomicFileWriter {
           }
           if (expectedExistingBytes != null &&
               !_sameBytes(_readAll(currentFd), expectedExistingBytes)) {
-            throw const GitException(
-              'The file contents changed while they were being saved.',
-            );
+            throw const GitException(_externallyChangedMessage);
           }
         } finally {
           _close(currentFd);
@@ -4506,6 +4647,10 @@ final class _GitPushTarget {
   final bool setUpstream;
 }
 
+/// 中文：保存前发现文件已被其他程序修改时的说明。
+/// English: Explains that another program changed the file before it was saved.
+const _externallyChangedMessage = '文件已被其他程序修改，未覆盖。请重新打开后再试。';
+
 /// Returns a complete single-file patch containing exactly one unified hunk.
 ///
 /// Git emits byte-oriented patches, so this deliberately never round-trips
@@ -4513,9 +4658,17 @@ final class _GitPushTarget {
 /// retaining the original bytes prevents a displayed replacement character
 /// from silently changing what `git apply` receives.
 ///
+/// [reverse] tells whether the patch will be reverse-applied, which decides
+/// which side's line numbers locate the hunk.
+///
 /// 中文：从 Git 原始字节 Diff 中提取只含指定区块的完整单文件补丁。该过程不做
 /// UTF-8 往返转换，避免界面替换字符悄悄改变最终传给 `git apply` 的内容。
-List<int> _singleHunkPatch(List<int> diff, int hunkIndex) {
+/// [reverse] 表示补丁是否会反向应用，决定以哪一侧的行号定位区块。
+List<int> _singleHunkPatch(
+  List<int> diff,
+  int hunkIndex, {
+  required bool reverse,
+}) {
   if (hunkIndex < 0) {
     throw RangeError.range(hunkIndex, 0, null, 'hunkIndex');
   }
@@ -4548,13 +4701,57 @@ List<int> _singleHunkPatch(List<int> diff, int hunkIndex) {
     throw ArgumentError.value(hunkIndex, 'hunkIndex', 'Unknown diff hunk.');
   }
   final hunkStart = hunkOffsets[hunkIndex];
+  final hunkHeaderEnd = diff.indexOf(10, hunkStart);
   final hunkEnd = hunkIndex + 1 < hunkOffsets.length
       ? hunkOffsets[hunkIndex + 1]
       : diff.length;
   return List<int>.unmodifiable([
-    ...diff.sublist(0, hunkStart),
-    ...diff.sublist(hunkStart, hunkEnd),
+    // Only the file header: everything before the first hunk.
+    ...diff.sublist(0, hunkOffsets.first),
+    ..._isolatedHunkHeader(
+      diff.sublist(hunkStart, hunkHeaderEnd < 0 ? hunkEnd : hunkHeaderEnd),
+      reverse: reverse,
+    ),
+    if (hunkHeaderEnd >= 0) ...diff.sublist(hunkHeaderEnd, hunkEnd),
   ]);
+}
+
+/// Rewrites a hunk header so both sides start where the hunk's target content
+/// really is once the file's other hunks are left out.
+///
+/// `git apply` starts looking for the context at the result side's line number,
+/// which assumes that all earlier hunks were applied. Without this correction a
+/// file with repeated content can match at the wrong place. An empty side names
+/// the line before the hunk, hence the one-line adjustments.
+///
+/// 中文：改写区块头，使两侧起始行都等于目标内容的真实位置。`git apply` 从结果
+/// 一侧的行号开始查找上下文，该行号假定前面的区块都已应用；只应用单个区块时若
+/// 不修正，内容重复的文件可能匹配到错误位置。空的一侧记录的是区块前一行，因此
+/// 需要相差一行。
+List<int> _isolatedHunkHeader(List<int> header, {required bool reverse}) {
+  final text = latin1.decode(header);
+  final match = RegExp(r'^@@ -(\d+)(,\d+)? \+(\d+)(,\d+)? @@').firstMatch(text);
+  if (match == null) {
+    throw ArgumentError.value(text, 'header', 'Invalid diff hunk header.');
+  }
+  final oldCount = match.group(2) ?? '';
+  final newCount = match.group(4) ?? '';
+  final oldIsEmpty = oldCount == ',0';
+  final newIsEmpty = newCount == ',0';
+  var oldStart = int.parse(match.group(1)!);
+  var newStart = int.parse(match.group(3)!);
+  // Content line of the target side, independent of the empty-side convention.
+  if (reverse) {
+    final line = newStart + (newIsEmpty ? 1 : 0);
+    oldStart = line - (oldIsEmpty ? 1 : 0);
+  } else {
+    final line = oldStart + (oldIsEmpty ? 1 : 0);
+    newStart = line - (newIsEmpty ? 1 : 0);
+  }
+  return latin1.encode(
+    '@@ -$oldStart$oldCount +$newStart$newCount @@'
+    '${text.substring(match.end)}',
+  );
 }
 
 /// Checks whether one byte-delimited patch line starts with [prefix].

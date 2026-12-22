@@ -124,7 +124,7 @@
 - 引用尽量写成完整形式（`refs/heads/<分支>`、`refs/tags/<标签>`），避免与同名标签或其他引用混淆；
   合并分支时，只有短名能唯一解析到该分支才使用短名（这样默认合并说明里是短名），否则使用完整引用并显式写入合并说明。
 - 需要编辑器的命令不会打开交互式编辑器：使用 `-c core.editor=true`、`--no-edit`，
-  交互式变基用 `GIT_SEQUENCE_EDITOR` 复制应用生成的 todo 文件。
+  交互式变基用 `GIT_SEQUENCE_EDITOR` 复制应用生成的 todo 文件；启动前核对当前分支和待重放提交与列表完全一致，否则拒绝执行。
 - 生成补丁和 Diff 时显式指定 `--src-prefix=a/ --dst-prefix=b/`，不受用户 `diff.noprefix` 配置影响，
   保证补丁可以被 `git apply` 使用。
 - 不会擅自执行 `reset --hard`、`clean`、强制推送、删除未合并分支或删除 `index.lock`。

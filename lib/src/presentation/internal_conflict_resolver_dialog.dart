@@ -119,6 +119,34 @@ List<ConflictDiffLine> _zipConflictGap(
     ),
 ];
 
+/// 中文：冲突对话框关闭时返回的用户选择。
+/// English: The user's choice returned when the conflict dialog closes.
+sealed class ConflictResolverResult {
+  const ConflictResolverResult();
+}
+
+/// 中文：保存编辑后的合并文本。
+/// English: Save the edited merge text.
+final class ConflictResolverContent extends ConflictResolverResult {
+  const ConflictResolverContent(this.text);
+
+  final String text;
+}
+
+/// 中文：采用删除了该文件的一侧，即删除文件。
+/// English: Take the side that deleted the file, which removes the file.
+final class ConflictResolverDeletedSide extends ConflictResolverResult {
+  const ConflictResolverDeletedSide({required this.useOurs});
+
+  final bool useOurs;
+}
+
+/// 中文：判断文本是否仍含 Git 冲突块的起始或结束标记行。
+/// English: Whether text still has a line that opens or closes a Git conflict
+/// block.
+bool hasConflictMarkers(String text) =>
+    RegExp(r'^(?:<{7}|>{7})(?: |\r?$)', multiLine: true).hasMatch(text);
+
 /// 中文：用于文本冲突的内置三方合并对话框。
 ///
 /// English: An internal, text-only three-way conflict resolver. The two index
@@ -137,6 +165,8 @@ class InternalConflictResolverDialog extends StatefulWidget {
     this.theirsLabel,
     this.isBinary = false,
     this.isTruncated = false,
+    this.oursExists = true,
+    this.theirsExists = true,
   });
 
   final String path;
@@ -148,6 +178,11 @@ class InternalConflictResolverDialog extends StatefulWidget {
   final String? theirsLabel;
   final bool isBinary;
   final bool isTruncated;
+
+  /// 中文：两侧是否仍有该文件；`false` 表示该侧删除了文件。
+  /// English: Whether each side still has the file; `false` means it deleted it.
+  final bool oursExists;
+  final bool theirsExists;
 
   /// 中文：创建维护合并结果编辑状态的对话框状态。
   /// English: Creates the dialog state that owns the editable merge result.
@@ -185,6 +220,38 @@ class _InternalConflictResolverDialogState
       text: text,
       selection: TextSelection.collapsed(offset: text.length),
     );
+  }
+
+  /// 中文：返回合并结果；仍有冲突标记时先请用户确认。
+  /// English: Returns the merge result, asking first when conflict markers are
+  /// still present.
+  Future<void> _save() async {
+    final text = _resultController.text;
+    if (hasConflictMarkers(text)) {
+      final approved = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('仍有冲突标记'),
+          content: const Text(
+            '合并结果中仍有 <<<<<<< 或 >>>>>>> 标记行。继续会把这些标记一起保存并暂存，'
+            '文件可能无法正常使用。',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('返回编辑'),
+            ),
+            FilledButton(
+              key: const ValueKey('confirm-conflict-markers'),
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('仍然保存'),
+            ),
+          ],
+        ),
+      );
+      if (approved != true || !mounted) return;
+    }
+    if (mounted) Navigator.of(context).pop(ConflictResolverContent(text));
   }
 
   /// 中文：构建内部冲突 Diff 与可编辑合并结果。
@@ -244,13 +311,21 @@ class _InternalConflictResolverDialogState
                     LayoutBuilder(
                       builder: (context, constraints) {
                         final oursActionLabel =
-                            '使用${widget.oursLabel ?? "我的版本"}';
+                            '使用${widget.oursLabel ?? "我的版本"}'
+                            '${widget.oursExists ? '' : '（删除文件）'}';
                         final theirsActionLabel =
-                            '使用${widget.theirsLabel ?? "他们的版本"}';
+                            '使用${widget.theirsLabel ?? "他们的版本"}'
+                            '${widget.theirsExists ? '' : '（删除文件）'}';
                         final buttons = <Widget>[
                           OutlinedButton.icon(
                             key: const ValueKey('use-ours-version'),
-                            onPressed: _canSave
+                            onPressed: !widget.oursExists
+                                ? () => Navigator.of(context).pop(
+                                    const ConflictResolverDeletedSide(
+                                      useOurs: true,
+                                    ),
+                                  )
+                                : _canSave
                                 ? () => _useVersion(widget.oursText)
                                 : null,
                             icon: const Icon(
@@ -268,7 +343,13 @@ class _InternalConflictResolverDialogState
                           ),
                           OutlinedButton.icon(
                             key: const ValueKey('use-theirs-version'),
-                            onPressed: _canSave
+                            onPressed: !widget.theirsExists
+                                ? () => Navigator.of(context).pop(
+                                    const ConflictResolverDeletedSide(
+                                      useOurs: false,
+                                    ),
+                                  )
+                                : _canSave
                                 ? () => _useVersion(widget.theirsText)
                                 : null,
                             icon: const Icon(
@@ -344,10 +425,7 @@ class _InternalConflictResolverDialogState
                   const SizedBox(width: 8),
                   FilledButton.icon(
                     key: const ValueKey('save-conflict-result'),
-                    onPressed: _canSave
-                        ? () =>
-                              Navigator.of(context).pop(_resultController.text)
-                        : null,
+                    onPressed: _canSave ? _save : null,
                     icon: const Icon(GitDesktopIcons.check, size: 17),
                     label: const Text('保存并标记为已解决'),
                   ),

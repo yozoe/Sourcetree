@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as path_utils;
 
@@ -4939,6 +4940,19 @@ final class RepositorySessionController
     );
     final operation = _startOperation(RepositoryOperationKind.file);
     try {
+      if (!await _isDiffUnchangedInGit(repository, diff)) {
+        await refresh();
+        await _restoreWorkingTreeSelectionAfterRefresh(
+          previousSelection: selected,
+          previousRefId: selectedRefId,
+        );
+        _completeOperation(
+          operation,
+          outcome: RepositoryOperationOutcome.failed,
+          message: '文件内容已变化，未处理该区块；请重新选择区块。',
+        );
+        return false;
+      }
       await _writer.stageDiffHunk(repository, diff: diff, hunkIndex: hunkIndex);
       await refresh();
       await _restoreWorkingTreeSelectionAfterRefresh(
@@ -4972,13 +4986,21 @@ final class RepositorySessionController
   }
 
   /// Discards or unstages one selected text hunk and refreshes Git-backed state.
+  /// Nothing runs when the current Diff differs from [expectedDiff], the one the
+  /// user confirmed, or when re-reading it shows that the file has changed.
   ///
   /// 中文：放弃或取消暂存当前选中文件 Diff 的一个文本区块并刷新 Git 状态。仅
   /// 支持普通已跟踪文件；未暂存区块恢复到索引版本，已暂存区块只修改索引并保留
-  /// 工作区内容。上下文变化时 Git 会拒绝补丁。
-  Future<bool> revertSelectedDiffHunk(int hunkIndex) async {
+  /// 工作区内容。上下文变化时 Git 会拒绝补丁。提供 [expectedDiff] 时，若当前 Diff
+  /// 已不是用户确认时看到的内容则不执行；执行前还会重读 Diff 确认文件未变化。
+  Future<bool> revertSelectedDiffHunk(
+    int hunkIndex, {
+    GitUnifiedDiff? expectedDiff,
+  }) async {
     if (!_isInsideTrackedGitTask) {
-      return _trackBooleanGitTask(() => revertSelectedDiffHunk(hunkIndex));
+      return _trackBooleanGitTask(
+        () => revertSelectedDiffHunk(hunkIndex, expectedDiff: expectedDiff),
+      );
     }
     final repository = state.repository;
     final selected = state.selectedChange;
@@ -4987,6 +5009,7 @@ final class RepositorySessionController
     if (repository == null ||
         selected == null ||
         diff == null ||
+        !_matchesExpectedDiff(diff, expectedDiff) ||
         state.phase != RepositorySessionPhase.ready ||
         state.isWorkingTreeBusy ||
         state.operationState != GitRepositoryOperationState.none ||
@@ -5009,6 +5032,19 @@ final class RepositorySessionController
     );
     final operation = _startOperation(RepositoryOperationKind.file);
     try {
+      if (!await _isDiffUnchangedInGit(repository, diff)) {
+        await refresh();
+        await _restoreWorkingTreeSelectionAfterRefresh(
+          previousSelection: selected,
+          previousRefId: selectedRefId,
+        );
+        _completeOperation(
+          operation,
+          outcome: RepositoryOperationOutcome.failed,
+          message: '文件内容已变化，未处理该区块；请重新选择区块。',
+        );
+        return false;
+      }
       await _writer.revertDiffHunk(
         repository,
         diff: diff,
@@ -5053,10 +5089,14 @@ final class RepositorySessionController
   ///
   /// 中文：将当前选中的已提交区块反向应用到工作区，不修改原提交。Git 接受补丁
   /// 后刷新完整仓库状态，并重新选中原提交和文件，使历史上下文保持可见。
-  Future<bool> revertSelectedCommitDiffHunk(int hunkIndex) async {
+  Future<bool> revertSelectedCommitDiffHunk(
+    int hunkIndex, {
+    GitUnifiedDiff? expectedDiff,
+  }) async {
     if (!_isInsideTrackedGitTask) {
       return _trackBooleanGitTask(
-        () => revertSelectedCommitDiffHunk(hunkIndex),
+        () =>
+            revertSelectedCommitDiffHunk(hunkIndex, expectedDiff: expectedDiff),
       );
     }
     final repository = state.repository;
@@ -5074,6 +5114,7 @@ final class RepositorySessionController
         selected == null ||
         diff == null ||
         selectedCommitId == null ||
+        !_matchesExpectedDiff(diff, expectedDiff) ||
         state.phase != RepositorySessionPhase.ready ||
         state.operationState != GitRepositoryOperationState.none ||
         state.isCommitDiffLoading ||
@@ -5306,6 +5347,30 @@ final class RepositorySessionController
     }
   }
 
+  /// 中文：判断当前 Diff 是否仍是用户确认时看到的内容；未指定时视为一致。
+  /// English: Whether the current Diff is still the one the user confirmed; an
+  /// unspecified expectation always matches.
+  bool _matchesExpectedDiff(GitUnifiedDiff current, GitUnifiedDiff? expected) =>
+      expected == null ||
+      (current.path == expected.path &&
+          current.source == expected.source &&
+          listEquals(current.bytes, expected.bytes));
+
+  /// 中文：重新读取工作区或暂存区 Diff，确认它与界面使用的内容逐字节一致。
+  /// English: Re-reads a working-tree or staged Diff and confirms it is
+  /// byte-for-byte the one on screen.
+  Future<bool> _isDiffUnchangedInGit(
+    GitRepository repository,
+    GitUnifiedDiff diff,
+  ) async => _matchesExpectedDiff(
+    await _reader.readUnifiedDiff(
+      repository,
+      path: diff.path.display,
+      source: diff.source,
+    ),
+    diff,
+  );
+
   /// 中文：为内部 Diff 读取选中冲突文件的各个 Git 阶段与工作区内容。
   ///
   /// English: Reads the Git stages and work-tree result for the selected
@@ -5344,17 +5409,20 @@ final class RepositorySessionController
     }
   }
 
-  /// 中文：保存内部 Diff 的自定义合并结果，暂存文件并刷新冲突状态。
+  /// 中文：保存内部 Diff 的自定义合并结果，暂存文件并刷新冲突状态；文件已与打开时
+  /// 展示的 [expected] 不同时拒绝保存。
   ///
   /// English: Saves a custom internal-Diff merge result, stages the file, and
-  /// refreshes conflict state.
+  /// refreshes conflict state. The save is refused when the file no longer
+  /// matches [expected], the versions shown to the user.
   Future<bool> resolveConflictWithContent(
     RepositoryChangeViewData change,
-    String content,
-  ) async {
+    String content, {
+    GitConflictFileVersions? expected,
+  }) async {
     if (!_isInsideTrackedGitTask) {
       return _trackBooleanGitTask(
-        () => resolveConflictWithContent(change, content),
+        () => resolveConflictWithContent(change, content, expected: expected),
       );
     }
     final repository = state.repository;
@@ -5386,7 +5454,12 @@ final class RepositorySessionController
     );
     final operation = _startOperation(RepositoryOperationKind.file);
     try {
-      await _writer.resolveConflictWithContent(repository, entry.path, content);
+      await _writer.resolveConflictWithContent(
+        repository,
+        entry.path,
+        content,
+        expected: expected,
+      );
       await refresh();
       final succeeded = state.phase == RepositorySessionPhase.ready;
       _completeOperation(
@@ -6795,11 +6868,14 @@ final class RepositorySessionController
 
   /// Starts Git's interactive rebase for the commits after [objectId] while
   /// accepting Git's generated todo list unchanged instead of launching an
-  /// external editor.
-  /// 中文：对 [objectId] 之后的提交启动 Git 交互式变基；不启动外部编辑器，直接接受 Git 生成的 todo 列表。
+  /// external editor. Refused when [expectedBranch] is no longer checked out or
+  /// the branch no longer holds exactly the listed commits.
+  /// 中文：对 [objectId] 之后的提交启动 Git 交互式变基；不启动外部编辑器。当前分支
+  /// 已不是 [expectedBranch]，或分支上的提交与列表不一致时拒绝执行。
   Future<bool> interactiveRebaseOntoCommit(
     String objectId, {
     required List<GitInteractiveRebaseInstruction> instructions,
+    String? expectedBranch,
   }) => _trackBooleanGitTask(
     () => _runHistoryMutation(
       objectId: objectId,
@@ -6811,6 +6887,7 @@ final class RepositorySessionController
         objectId: objectId,
         cancellationToken: cancellation,
         instructions: instructions,
+        expectedBranch: expectedBranch,
       ),
     ),
   );

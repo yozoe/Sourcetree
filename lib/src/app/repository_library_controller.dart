@@ -255,6 +255,10 @@ final class RepositoryLibraryController
         status: await _tryReadRepositoryStatus(repository),
       );
       if (!ref.mounted) return RepositoryLibraryRegistrationResult.failed;
+      if (persist && !_persistenceEnabled) {
+        await _recoverSavedRepositories();
+        if (!ref.mounted) return RepositoryLibraryRegistrationResult.failed;
+      }
       final existingTab = state.repositories
           .where((item) => item.path == inspectedTab.path)
           .firstOrNull;
@@ -269,8 +273,8 @@ final class RepositoryLibraryController
       ]);
       state = state.copyWith(repositories: nextRepositories);
       if (persist) {
-        // A failed automatic restore must not overwrite the old snapshot, but
-        // an explicit user registration starts a new recoverable list.
+        // The saved list was merged above if it could be read; otherwise the
+        // store keeps a copy of the unreadable file before replacing it.
         _persistenceEnabled = true;
         final persistence = _persist();
         if (waitForPersistence) {
@@ -284,6 +288,39 @@ final class RepositoryLibraryController
           : RepositoryLibraryRegistrationResult.added;
     } on Object {
       return RepositoryLibraryRegistrationResult.failed;
+    }
+  }
+
+  /// Merges the saved list before the first write that follows a failed or
+  /// skipped restore. Workspaces register themselves automatically, so without
+  /// this a temporary read failure would shrink the list to the open windows.
+  ///
+  /// 中文：恢复失败或尚未恢复时，在首次写入前合并已保存的清单。工作区会自动登记
+  /// 自己，否则一次临时读取失败就会让清单只剩已打开的窗口。
+  Future<void> _recoverSavedRepositories() async {
+    final RepositorySessionSnapshot snapshot;
+    try {
+      snapshot = await _store.load();
+    } on Object {
+      // The store protects a file it cannot read, so registering stays possible.
+      return;
+    }
+    for (final path in snapshot.openRepositoryPaths) {
+      if (!ref.mounted) return;
+      final result = await _add(path, persist: false);
+      if (!ref.mounted) return;
+      if (result == RepositoryLibraryRegistrationResult.notRepository ||
+          result == RepositoryLibraryRegistrationResult.failed) {
+        _retainUnavailableRepository(path);
+      }
+    }
+    if (state.activeRepositoryPath == null &&
+        state.repositories.any(
+          (repository) => repository.path == snapshot.activeRepositoryPath,
+        )) {
+      state = state.copyWith(
+        activeRepositoryPath: snapshot.activeRepositoryPath,
+      );
     }
   }
 

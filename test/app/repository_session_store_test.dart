@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:git_desktop/src/app/repository_library_controller.dart';
 import 'package:git_desktop/src/app/repository_session_store.dart';
 
+import '../support/git_test_repository.dart';
+
 void main() {
   test(
     'missing session file is empty but malformed data is distinguishable',
@@ -75,6 +77,65 @@ void main() {
         .flushPendingWrites();
 
     expect(store.saveCount, 0);
+  });
+
+  for (final contents in [
+    '{not-json'.codeUnits,
+    [0xff, 0xfe, 0x00],
+  ]) {
+    test('saving keeps a copy of an unreadable list $contents', () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'git-session-store-',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final file = File('${directory.path}/repository-session.json');
+      await file.writeAsBytes(contents);
+      final store = FileRepositorySessionStore(file: file);
+      const next = RepositorySessionSnapshot(openRepositoryPaths: ['/tmp/a']);
+
+      await store.save(next);
+      await store.save(next);
+
+      final copies = [
+        await for (final entry in directory.list())
+          if (entry.path.contains('.unreadable-')) File(entry.path),
+      ];
+      expect(copies, hasLength(1));
+      expect(await copies.single.readAsBytes(), contents);
+      expect((await store.load()).openRepositoryPaths, ['/tmp/a']);
+    });
+  }
+
+  test('a registration after a failed restore keeps the saved list', () async {
+    final repository = await GitTestRepository.create();
+    addTearDown(repository.dispose);
+    final store = _RecoveringStore(
+      const RepositorySessionSnapshot(
+        openRepositoryPaths: ['/tmp/missing-a', '/tmp/missing-b'],
+        activeRepositoryPath: '/tmp/missing-b',
+      ),
+    );
+    final container = ProviderContainer(
+      overrides: [repositorySessionStoreProvider.overrideWithValue(store)],
+    );
+    addTearDown(container.dispose);
+    final controller = container.read(repositoryLibraryProvider.notifier);
+    await expectLater(
+      controller.restore(),
+      throwsA(isA<RepositorySessionLoadException>()),
+    );
+
+    expect(
+      await controller.registerAndPersist(repository.workingDirectory.path),
+      RepositoryLibraryRegistrationResult.added,
+    );
+
+    expect(store.savedSnapshot!.openRepositoryPaths, [
+      '/tmp/missing-a',
+      '/tmp/missing-b',
+      await repository.workingDirectory.resolveSymbolicLinks(),
+    ]);
+    expect(store.savedSnapshot!.activeRepositoryPath, '/tmp/missing-b');
   });
 
   test('library flush waits for its queued snapshot write', () async {
@@ -160,6 +221,31 @@ final class _FailingLoadStore implements RepositorySessionStore {
   @override
   Future<void> save(RepositorySessionSnapshot snapshot) async {
     saveCount++;
+  }
+}
+
+final class _RecoveringStore implements RepositorySessionStore {
+  _RecoveringStore(this.snapshot);
+
+  final RepositorySessionSnapshot snapshot;
+  RepositorySessionSnapshot? savedSnapshot;
+  var _failNextLoad = true;
+
+  @override
+  Future<RepositorySessionSnapshot> load() async {
+    if (_failNextLoad) {
+      _failNextLoad = false;
+      throw const RepositorySessionLoadException(
+        RepositorySessionLoadFailureKind.io,
+        FileSystemException('temporarily unavailable'),
+      );
+    }
+    return snapshot;
+  }
+
+  @override
+  Future<void> save(RepositorySessionSnapshot snapshot) async {
+    savedSnapshot = snapshot;
   }
 }
 

@@ -4,6 +4,18 @@
 
 ## Unreleased
 
+- 修复文件有多处改动时，放弃、暂存、取消暂存或回滚某个区块会连同它上面的区块一起处理的问题；此前放弃区块可能因此永久丢失其他改动。内容重复的文件也不再可能处理到错误位置。
+  Fix discarding, staging, unstaging or reverting one hunk also affecting every hunk above it, which could permanently lose other edits when discarding. Files with repeated content can no longer be changed in the wrong place.
+- 确认放弃或回滚区块期间，如果文件或提交已变化，操作会取消，不再作用到另一个区块。
+  If the file or commit changes while you confirm a hunk discard or revert, nothing is changed instead of acting on a different hunk.
+- 文件在普通文件与符号链接之间转换时，不再提供按区块操作，避免写入错误的暂存内容。
+  Hunk actions are no longer offered when a file changes between a regular file and a symbolic link, which could stage wrong content.
+- 编辑交互式变基列表期间，如果分支有了新提交或切换了分支，变基会被拒绝，不再丢掉新提交。
+  An interactive rebase is refused if the branch gained commits or another branch was checked out while you edited the list, instead of dropping the new commits.
+- 冲突处理更安全：选用某一侧或重新合并前会先确认；某一侧删除了文件时，选用它会真正删除文件；合并结果仍有冲突标记时会提醒；文件已被其他程序修改时不会覆盖，并可复制刚编辑的结果。
+  Safer conflict handling: taking a side or redoing the merge asks first, taking a side that deleted the file really deletes it, saving text with conflict markers warns you, and a file changed by another program is not overwritten, with a button to copy your edited result.
+- 仓库清单文件读取失败后，不再被已打开的窗口自动覆盖：能重新读取时合并原清单，无法解析时先保留一份副本。
+  A repository list that failed to load is no longer overwritten by open windows: it is merged once readable, and an unreadable file is copied aside first.
 - 未检出的本地分支右键菜单新增“推送此分支…”，打开推送面板并预选该分支，无需先切换过去。
   Local branches that are not checked out now have "Push This Branch…" in their context menu, which opens the push panel with that branch selected.
 - 在仓库窗口按 ⌘R 可刷新当前仓库。

@@ -110,12 +110,22 @@ final class FileRepositorySessionStore implements RepositorySessionStore {
     }
   }
 
-  /// 中文：保存当前数据。
-  /// English: Saves the current data.
+  /// 中文：原子保存当前清单；现有文件无法读取时先保留一份副本，副本也无法创建时
+  /// 抛出异常且不改动原文件。
+  /// English: Atomically saves the current list. An existing file that cannot be
+  /// read is copied aside first; if even that fails, this throws and leaves the
+  /// original untouched.
   @override
   Future<void> save(RepositorySessionSnapshot snapshot) async {
     final file = await _file();
     await file.parent.create(recursive: true);
+    try {
+      await load();
+    } on RepositorySessionLoadException {
+      await file.copy(
+        '${file.path}.unreadable-${DateTime.now().millisecondsSinceEpoch}',
+      );
+    }
     File? temporaryFile;
     try {
       temporaryFile = File('${file.path}.tmp.$pid.${_randomToken()}');

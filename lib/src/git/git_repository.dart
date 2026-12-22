@@ -502,6 +502,9 @@ final class GitRepositoryReader {
           ours.isTruncated ||
           theirs.isTruncated ||
           working.isTruncated,
+      workingBytes: working.bytes,
+      oursExists: ours.bytes != null,
+      theirsExists: theirs.bytes != null,
     );
   }
 
@@ -1703,11 +1706,13 @@ final class _ConflictTextSnapshot {
     this.text = '',
     this.isBinary = false,
     this.isTruncated = false,
+    this.bytes,
   });
 
   const _ConflictTextSnapshot.empty() : this();
 
-  const _ConflictTextSnapshot.binary() : this(isBinary: true);
+  const _ConflictTextSnapshot.binary()
+    : this(isBinary: true, bytes: const <int>[]);
 
   /// 中文：将有界原始字节解码为文本，并标记二进制或截断状态。
   /// English: Decodes bounded raw bytes and records binary or truncation
@@ -1729,12 +1734,17 @@ final class _ConflictTextSnapshot {
       text: text,
       isBinary: isBinary,
       isTruncated: isTruncated,
+      bytes: List<int>.unmodifiable(bytes),
     );
   }
 
   final String text;
   final bool isBinary;
   final bool isTruncated;
+
+  /// 中文：读取到的原始字节；该版本不存在时为 `null`。
+  /// English: The bytes that were read, or `null` when this version is absent.
+  final List<int>? bytes;
 }
 
 /// 中文：解析输入数据。
