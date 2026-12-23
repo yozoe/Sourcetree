@@ -2401,4 +2401,71 @@ void main() {
       expect(paragraph.size.width, lessThan(needed + 2));
     });
   }
+
+  testWidgets('context menus open without an animation', (tester) async {
+    await tester.binding.setSurfaceSize(const Size(1280, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: RepositoryOverview(
+          data: const RepositoryOverviewViewData.ready(
+            RepositoryViewData(
+              name: 'playground',
+              path: '/tmp/playground',
+              currentBranch: 'main',
+              refs: [
+                RepositoryRefViewData(
+                  id: 'refs/heads/topic',
+                  label: 'topic',
+                  kind: RepositoryRefKind.localBranch,
+                ),
+                RepositoryRefViewData(
+                  id: 'remotes/origin',
+                  label: 'origin',
+                  kind: RepositoryRefKind.remote,
+                  secondaryLabel: 'https://example.com/a.git',
+                ),
+              ],
+              commits: [
+                CommitViewData(
+                  oid: '0123456789abcdef',
+                  shortOid: '01234567',
+                  subject: 'Only commit',
+                  author: 'Test User',
+                  relativeDate: 'now',
+                ),
+              ],
+            ),
+          ),
+          callbacks: RepositoryOverviewCallbacks(
+            onAction: (_) {},
+            onRefContextAction: (_, _) {},
+            onCommitContextAction: (_, _) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final items = find.byWidgetPredicate((widget) => widget is PopupMenuItem);
+    for (final label in ['topic', 'origin', 'Only commit', '分支']) {
+      // The toolbar also has a "分支" button; the sidebar heading comes last.
+      await tester.tap(
+        label == '分支' ? find.text(label).last : find.text(label).first,
+        buttons: kSecondaryMouseButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      // Frames only: no time passes, so any animation would be unfinished.
+      await tester.pump();
+      await tester.pump();
+      expect(items, findsWidgets, reason: label);
+      final route = ModalRoute.of(tester.element(items.first))!;
+      expect(route.animation!.isCompleted, isTrue, reason: label);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      await tester.pump();
+      expect(items, findsNothing, reason: label);
+    }
+  });
 }

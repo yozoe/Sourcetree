@@ -4,6 +4,8 @@
 
 ## Unreleased
 
+- 分支、标签、远端、历史提交和侧栏分组标题的右键菜单现在立即弹出，不再有动画。
+  Context menus for branches, tags, remotes, commits and sidebar headings now open instantly, without an animation.
 - 改动文件很多时，文件列表不再卡顿：1000 个文件时点选一个文件，从卡住约 5 秒变为立即响应；全部暂存大量文件也更快。
   The changed-files list no longer freezes with many files: selecting one of 1,000 files used to block for about 5 seconds and is now immediate. Staging everything at once is also faster.
 - 打开很大的差异后，搜索和刷新不再反复卡顿；差异正文现在真正使用等宽字体显示。

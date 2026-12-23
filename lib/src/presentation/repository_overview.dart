@@ -2000,6 +2000,7 @@ class _RemoteDirectoryTileState extends State<_RemoteDirectoryTile> {
         Overlay.of(context).context.findRenderObject()! as RenderBox;
     final selection = await showMenu<RepositoryRefContextAction>(
       context: context,
+      popUpAnimationStyle: AnimationStyle.noAnimation,
       position: RelativeRect.fromRect(
         globalPosition & const Size(1, 1),
         Offset.zero & overlay.size,
@@ -2265,6 +2266,7 @@ class _RefTile extends StatelessWidget {
         Overlay.of(context).context.findRenderObject()! as RenderBox;
     final selection = await showMenu<RepositoryRefContextAction>(
       context: context,
+      popUpAnimationStyle: AnimationStyle.noAnimation,
       position: RelativeRect.fromRect(
         globalPosition & const Size(1, 1),
         Offset.zero & overlay.size,
@@ -3786,6 +3788,7 @@ class _CommitRow extends StatelessWidget {
     );
     final action = await showMenu<RepositoryCommitContextAction>(
       context: context,
+      popUpAnimationStyle: AnimationStyle.noAnimation,
       position: position,
       items: [
         PopupMenuItem<RepositoryCommitContextAction>(
@@ -7105,6 +7108,7 @@ class _SectionHeader extends StatelessWidget {
         Overlay.of(context).context.findRenderObject()! as RenderBox;
     final selection = await showMenu<RepositoryAction>(
       context: context,
+      popUpAnimationStyle: AnimationStyle.noAnimation,
       position: RelativeRect.fromRect(
         position & const Size(1, 1),
         Offset.zero & overlay.size,
