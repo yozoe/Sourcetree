@@ -4,6 +4,10 @@
 
 ## Unreleased
 
+- 改动文件很多时，文件列表不再卡顿：1000 个文件时点选一个文件，从卡住约 5 秒变为立即响应；全部暂存大量文件也更快。
+  The changed-files list no longer freezes with many files: selecting one of 1,000 files used to block for about 5 seconds and is now immediate. Staging everything at once is also faster.
+- 打开很大的差异后，搜索和刷新不再反复卡顿；差异正文现在真正使用等宽字体显示。
+  Searching and refreshing no longer stall while a very large diff is open, and diff text now really uses a fixed-width font.
 - 修复文件有多处改动时，放弃、暂存、取消暂存或回滚某个区块会连同它上面的区块一起处理的问题；此前放弃区块可能因此永久丢失其他改动。内容重复的文件也不再可能处理到错误位置。
   Fix discarding, staging, unstaging or reverting one hunk also affecting every hunk above it, which could permanently lose other edits when discarding. Files with repeated content can no longer be changed in the wrong place.
 - 确认放弃或回滚区块期间，如果文件或提交已变化，操作会取消，不再作用到另一个区块。

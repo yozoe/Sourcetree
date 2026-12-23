@@ -5064,6 +5064,7 @@ class _ChangeListState extends State<_ChangeList> {
   @override
   void didUpdateWidget(_ChangeList oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _selectedChangesCache = null;
     final previousKeys = {..._selectedKeys};
     final available = widget.changes.map(_changeSelectionKey).toSet();
     _selectedKeys.removeWhere((key) => !available.contains(key));
@@ -5104,15 +5105,24 @@ class _ChangeListState extends State<_ChangeList> {
     );
   }
 
-  List<RepositoryChangeViewData> get _selectedChanges => [
-    for (final change in widget.changes)
-      if (_selectedKeys.contains(_changeSelectionKey(change))) change,
-  ];
+  List<RepositoryChangeViewData>? _selectedChangesCache;
+
+  /// 中文：按列表顺序返回所选文件。结果会缓存，修改 [_selectedKeys] 或文件列表后
+  /// 必须把 [_selectedChangesCache] 置空。
+  ///
+  /// English: Returns the selected files in list order. The result is cached;
+  /// clear [_selectedChangesCache] after changing [_selectedKeys] or the files.
+  List<RepositoryChangeViewData> get _selectedChanges =>
+      _selectedChangesCache ??= List.unmodifiable([
+        for (final change in widget.changes)
+          if (_selectedKeys.contains(_changeSelectionKey(change))) change,
+      ]);
 
   void _selectChange(RepositoryChangeViewData change) {
     final key = _changeSelectionKey(change);
     if (!HardwareKeyboard.instance.isMetaPressed) {
       setState(() {
+        _selectedChangesCache = null;
         _selectedKeys
           ..clear()
           ..add(key);
@@ -5123,6 +5133,7 @@ class _ChangeListState extends State<_ChangeList> {
     }
 
     setState(() {
+      _selectedChangesCache = null;
       if (!_selectedKeys.add(key)) _selectedKeys.remove(key);
     });
     final selected = _selectedChanges;
@@ -5140,6 +5151,7 @@ class _ChangeListState extends State<_ChangeList> {
     final key = _changeSelectionKey(change);
     if (!_selectedKeys.contains(key)) {
       setState(() {
+        _selectedChangesCache = null;
         _selectedKeys
           ..clear()
           ..add(key);
@@ -5270,16 +5282,10 @@ class _ChangeGroupViewport extends StatelessWidget {
 
   final Widget child;
 
-  /// 中文：裁剪滚动内容并为该文件组提供独立选中态。
-  /// English: Clips the scroll view and scopes selection to this file group.
+  /// 中文：为该文件组提供独立选中态。
+  /// English: Scopes selection to this file group.
   @override
-  Widget build(BuildContext context) {
-    return _SelectionPane(
-      child: ClipRect(
-        child: SingleChildScrollView(primary: false, child: child),
-      ),
-    );
-  }
+  Widget build(BuildContext context) => _SelectionPane(child: child);
 }
 
 class _ChangeGroup extends StatelessWidget {
@@ -5339,80 +5345,86 @@ class _ChangeGroup extends StatelessWidget {
   final RepositoryChangeGroupStageCallback? onGroupStageToggled;
   final RepositoryConflictActionCallback? onConflictAction;
 
-  /// 中文：将工作区文件按暂存状态分组，保持与桌面 Git 客户端一致的扫描顺序。
+  /// 中文：将工作区文件按暂存状态分组，保持与桌面 Git 客户端一致的扫描顺序；
+  /// 只构建可见行，文件很多时也不影响响应速度。
   /// English: Groups workspace files by staging state for a desktop Git-client
-  /// scanning order.
+  /// scanning order. Only visible rows are built, so large lists stay responsive.
   @override
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme colors = theme.colorScheme;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Container(
-          key: ValueKey<String>(
-            isChecked ? 'staged-files-header' : 'unstaged-files-header',
-          ),
-          height: _scaledDenseHeight(context, 30),
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          decoration: BoxDecoration(
-            color: colors.surfaceContainerLow,
-            border: Border(
-              top: BorderSide(color: colors.outlineVariant),
-              bottom: BorderSide(color: colors.outlineVariant),
+    return CustomScrollView(
+      primary: false,
+      slivers: [
+        SliverToBoxAdapter(
+          child: Container(
+            key: ValueKey<String>(
+              isChecked ? 'staged-files-header' : 'unstaged-files-header',
             ),
-          ),
-          child: Row(
-            children: [
-              Checkbox(
-                value: isChecked && changes.isNotEmpty,
-                onChanged:
-                    onGroupStageToggled == null ||
-                        !ordinaryMutationsEnabled ||
-                        changes.isEmpty ||
-                        changes.every((change) => !change.canToggleStage)
-                    ? null
-                    : (_) {
-                        final result = onGroupStageToggled!(
-                          changes,
-                          !isChecked,
-                        );
-                        if (result is Future<void>) unawaited(result);
-                      },
-                visualDensity: const VisualDensity(
-                  horizontal: -4,
-                  vertical: -4,
-                ),
-                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                side: BorderSide(color: colors.onSurfaceVariant),
-                fillColor: isWorkingTreeBusy && isChecked && changes.isNotEmpty
-                    ? WidgetStatePropertyAll(colors.primary)
-                    : null,
-                checkColor: isWorkingTreeBusy ? colors.onPrimary : null,
+            height: _scaledDenseHeight(context, 30),
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            decoration: BoxDecoration(
+              color: colors.surfaceContainerLow,
+              border: Border(
+                top: BorderSide(color: colors.outlineVariant),
+                bottom: BorderSide(color: colors.outlineVariant),
               ),
-              const SizedBox(width: 2),
-              Expanded(
-                child: Text(
-                  title,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    fontWeight: FontWeight.w600,
+            ),
+            child: Row(
+              children: [
+                Checkbox(
+                  value: isChecked && changes.isNotEmpty,
+                  onChanged:
+                      onGroupStageToggled == null ||
+                          !ordinaryMutationsEnabled ||
+                          changes.isEmpty ||
+                          changes.every((change) => !change.canToggleStage)
+                      ? null
+                      : (_) {
+                          final result = onGroupStageToggled!(
+                            changes,
+                            !isChecked,
+                          );
+                          if (result is Future<void>) unawaited(result);
+                        },
+                  visualDensity: const VisualDensity(
+                    horizontal: -4,
+                    vertical: -4,
+                  ),
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  side: BorderSide(color: colors.onSurfaceVariant),
+                  fillColor:
+                      isWorkingTreeBusy && isChecked && changes.isNotEmpty
+                      ? WidgetStatePropertyAll(colors.primary)
+                      : null,
+                  checkColor: isWorkingTreeBusy ? colors.onPrimary : null,
+                ),
+                const SizedBox(width: 2),
+                Expanded(
+                  child: Text(
+                    title,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
-              ),
-              Text(
-                '${changes.length}',
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: colors.onSurfaceVariant,
-                  fontFeatures: const [FontFeature.tabularFigures()],
+                Text(
+                  '${changes.length}',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: colors.onSurfaceVariant,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
-        for (final change in changes)
-          SizedBox(
-            height: _scaledDenseHeight(context, GitDesktopSize.rowList),
-            child: _ChangeTile(
+        SliverFixedExtentList.builder(
+          itemExtent: _scaledDenseHeight(context, GitDesktopSize.rowList),
+          itemCount: changes.length,
+          itemBuilder: (context, index) {
+            final change = changes[index];
+            return _ChangeTile(
               change: change,
               isSelected: selectedKeys.contains(_changeSelectionKey(change)),
               selectedChanges: selectedChanges,
@@ -5439,8 +5451,9 @@ class _ChangeGroup extends StatelessWidget {
               onConflictAction: onConflictAction == null
                   ? null
                   : (action) => onConflictAction!(change, action),
-            ),
-          ),
+            );
+          },
+        ),
       ],
     );
   }
@@ -5501,47 +5514,6 @@ class _ChangeTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final ThemeData theme = Theme.of(context);
     final ColorScheme colors = theme.colorScheme;
-    // A deferred action is unavailable unless every current selection supports
-    // it; mixed selections must not expose a partially applicable write path.
-    // 待实现写操作只有在所有当前选择均适用时才可开放，混合选择不能暴露部分适用的写入路径。
-    bool canStopTracking() =>
-        ordinaryMutationsEnabled &&
-        onStopTracking != null &&
-        selectedChanges().isNotEmpty &&
-        selectedChanges().every((item) => item.canStopTracking);
-    bool canReset() =>
-        ordinaryMutationsEnabled &&
-        onReset != null &&
-        selectedChanges().isNotEmpty &&
-        selectedChanges().every((item) => item.canResetToHead);
-    bool canRemove() =>
-        ordinaryMutationsEnabled &&
-        onRemove != null &&
-        selectedChanges().isNotEmpty &&
-        selectedChanges().every(
-          (item) => item.isActionEnabled && item.isPathValidUtf8,
-        );
-    bool hasUnsupportedRemovePath() =>
-        selectedChanges().any((item) => !item.isPathValidUtf8);
-    bool canUseReadOnlyFileActions() =>
-        selectedChanges().isNotEmpty &&
-        selectedChanges().every(
-          (item) => item.isActionEnabled && item.isPathValidUtf8,
-        );
-    bool canOpenTerminal() =>
-        onOpenTerminal != null &&
-        selectedChanges().length == 1 &&
-        canUseReadOnlyFileActions();
-    bool canViewFileHistory() =>
-        onViewFileHistory != null &&
-        selectedChanges().length == 1 &&
-        canUseReadOnlyFileActions() &&
-        selectedChanges().single.kind != RepositoryChangeKind.untracked;
-    void invokeFileAction(RepositoryChangeFilesCallback callback) {
-      final result = callback(selectedChanges());
-      if (result is Future<void>) unawaited(result);
-    }
-
     final String fileName = change.path.split('/').last;
     final int slash = change.path.lastIndexOf('/');
     final String parentPath = slash <= 0 ? '' : change.path.substring(0, slash);
@@ -5645,207 +5617,13 @@ class _ChangeTile extends StatelessWidget {
     return MenuAnchor(
       consumeOutsideTap: true,
       useRootOverlay: true,
+      // Built when the menu opens, not for every row on every rebuild.
       menuChildren: [
-        MenuItemButton(onPressed: onTap, child: const Text('在差异视图中选择')),
-        MenuItemButton(
-          onPressed: onRevealInFinder == null || !canUseReadOnlyFileActions()
-              ? null
-              : () {
-                  final result = onRevealInFinder!(selectedChanges());
-                  if (result is Future<void>) unawaited(result);
-                },
-          child: Text(
-            selectedChanges().every((item) => item.isPathValidUtf8)
-                ? '在 Finder 中显示'
-                : '在 Finder 中显示（待实现）',
-          ),
-        ),
-        MenuItemButton(
-          onPressed: canUseReadOnlyFileActions()
-              ? () {
-                  final paths = selectedChanges()
-                      .map((item) => item.path)
-                      .join('\n');
-                  unawaited(Clipboard.setData(ClipboardData(text: paths)));
-                }
-              : null,
-          child: Text(
-            selectedChanges().every((item) => item.isPathValidUtf8)
-                ? '复制路径到剪贴板'
-                : '复制路径到剪贴板（待实现）',
-          ),
-        ),
-        MenuItemButton(
-          onPressed: canOpenTerminal()
-              ? () => invokeFileAction(onOpenTerminal!)
-              : null,
-          child: Text(
-            selectedChanges().every((item) => item.isPathValidUtf8)
-                ? '在终端中打开'
-                : '在终端中打开（待实现）',
-          ),
-        ),
-        MenuItemButton(
-          onPressed: onQuickLook != null && canUseReadOnlyFileActions()
-              ? () => invokeFileAction(onQuickLook!)
-              : null,
-          child: Text(
-            selectedChanges().every((item) => item.isPathValidUtf8)
-                ? '快速查看'
-                : '快速查看（待实现）',
-          ),
-        ),
-        const Divider(height: 1),
-        MenuItemButton(
-          onPressed:
-              conflictActionsEnabled &&
-                  onExternalDiff != null &&
-                  selectedChanges().length == 1 &&
-                  selectedChanges().single.isActionEnabled &&
-                  selectedChanges().single.isPathValidUtf8 &&
-                  selectedChanges().single.canExternalDiff &&
-                  selectedChanges().single.kind !=
-                      RepositoryChangeKind.untracked &&
-                  selectedChanges().single.kind !=
-                      RepositoryChangeKind.conflicted
-              ? () => invokeFileAction(onExternalDiff!)
-              : null,
-          child: Text(
-            selectedChanges().length == 1 &&
-                    selectedChanges().single.isPathValidUtf8 &&
-                    selectedChanges().single.canExternalDiff &&
-                    selectedChanges().single.kind !=
-                        RepositoryChangeKind.untracked &&
-                    selectedChanges().single.kind !=
-                        RepositoryChangeKind.conflicted
-                ? '外部差异比对'
-                : '外部差异比对（待实现）',
-          ),
-        ),
-        MenuItemButton(
-          onPressed:
-              ordinaryMutationsEnabled &&
-                  onCreatePatch != null &&
-                  selectedChanges().isNotEmpty &&
-                  selectedChanges().every(
-                    (item) =>
-                        item.isActionEnabled &&
-                        item.isPathValidUtf8 &&
-                        item.kind != RepositoryChangeKind.untracked &&
-                        item.kind != RepositoryChangeKind.conflicted,
-                  )
-              ? () => invokeFileAction(onCreatePatch!)
-              : null,
-          child: Text(
-            selectedChanges().any(
-                  (item) =>
-                      !item.isPathValidUtf8 ||
-                      item.kind == RepositoryChangeKind.untracked ||
-                      item.kind == RepositoryChangeKind.conflicted,
-                )
-                ? '创建补丁…（待实现）'
-                : '创建补丁…',
-          ),
-        ),
-        MenuItemButton(
-          onPressed: ordinaryMutationsEnabled ? onApplyPatch : null,
-          child: const Text('应用补丁…'),
-        ),
-        const Divider(height: 1),
-        MenuItemButton(
-          onPressed:
-              ordinaryMutationsEnabled &&
-                  selectedChanges().any(
-                    (item) => !item.isStaged && item.canToggleStage,
-                  )
-              ? () => onSelectedStageToggled(true)
-              : null,
-          child: const Text('添加到索引'),
-        ),
-        MenuItemButton(
-          onPressed:
-              ordinaryMutationsEnabled &&
-                  selectedChanges().any(
-                    (item) => item.isStaged && item.canToggleStage,
-                  )
-              ? () => onSelectedStageToggled(false)
-              : null,
-          child: const Text('从索引中取消暂存'),
-        ),
-        MenuItemButton(
-          onPressed: canRemove()
-              ? () {
-                  final result = onRemove!(selectedChanges());
-                  if (result is Future<void>) unawaited(result);
-                }
-              : null,
-          child: Text(hasUnsupportedRemovePath() ? '移除（待实现）' : '移除'),
-        ),
-        MenuItemButton(
-          onPressed: canStopTracking()
-              ? () {
-                  final result = onStopTracking!(selectedChanges());
-                  if (result is Future<void>) unawaited(result);
-                }
-              : null,
-          child: const Text('停止追踪'),
-        ),
-        MenuItemButton(
-          onPressed: canReset()
-              ? () {
-                  final result = onReset!(selectedChanges());
-                  if (result is Future<void>) unawaited(result);
-                }
-              : null,
-          child: const Text('重置…'),
-        ),
-        MenuItemButton(
-          onPressed:
-              ordinaryMutationsEnabled &&
-                  onIgnore != null &&
-                  canUseReadOnlyFileActions() &&
-                  selectedChanges().every(
-                    (item) =>
-                        item.kind != RepositoryChangeKind.conflicted &&
-                        !item.path.contains('\n') &&
-                        !item.path.contains('\r'),
-                  )
-              ? () => invokeFileAction(onIgnore!)
-              : null,
-          child: Text(
-            selectedChanges().every((item) => item.isPathValidUtf8)
-                ? '忽略…'
-                : '忽略…（待实现）',
-          ),
-        ),
-        const Divider(height: 1),
-        if (change.kind == RepositoryChangeKind.conflicted &&
-            conflictActionsEnabled &&
-            change.isActionEnabled &&
-            onConflictAction != null)
-          SubmenuButton(
-            leadingIcon: const Icon(GitDesktopIcons.merge, size: 18),
-            menuChildren: _conflictMenuChildren(),
-            child: const Text('解决冲突'),
-          ),
-        MenuItemButton(
-          onPressed: canViewFileHistory()
-              ? () => invokeFileAction(onViewFileHistory!)
-              : null,
-          child: Text(
-            selectedChanges().every((item) => item.isPathValidUtf8)
-                ? '查看选中的修改日志…'
-                : '查看选中的修改日志…（待实现）',
-          ),
-        ),
-        MenuItemButton(
-          onPressed: onReview != null && canUseReadOnlyFileActions()
-              ? () => invokeFileAction(onReview!)
-              : null,
-          child: Text(
-            selectedChanges().every((item) => item.isPathValidUtf8)
-                ? '审查选定的项目'
-                : '审查选定的项目（待实现）',
+        Builder(
+          builder: (context) => Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: _menuChildren(),
           ),
         ),
       ],
@@ -5871,6 +5649,256 @@ class _ChangeTile extends StatelessWidget {
       ),
       child: content,
     );
+  }
+
+  /// 中文：按当前选择构建右键菜单项，仅在菜单打开时调用。
+  /// English: Builds the context-menu items for the current selection; called
+  /// only while the menu is open.
+  List<Widget> _menuChildren() {
+    // A deferred action is unavailable unless every current selection supports
+    // it; mixed selections must not expose a partially applicable write path.
+    // 待实现写操作只有在所有当前选择均适用时才可开放，混合选择不能暴露部分适用的写入路径。
+    bool canStopTracking() =>
+        ordinaryMutationsEnabled &&
+        onStopTracking != null &&
+        selectedChanges().isNotEmpty &&
+        selectedChanges().every((item) => item.canStopTracking);
+    bool canReset() =>
+        ordinaryMutationsEnabled &&
+        onReset != null &&
+        selectedChanges().isNotEmpty &&
+        selectedChanges().every((item) => item.canResetToHead);
+    bool canRemove() =>
+        ordinaryMutationsEnabled &&
+        onRemove != null &&
+        selectedChanges().isNotEmpty &&
+        selectedChanges().every(
+          (item) => item.isActionEnabled && item.isPathValidUtf8,
+        );
+    bool hasUnsupportedRemovePath() =>
+        selectedChanges().any((item) => !item.isPathValidUtf8);
+    bool canUseReadOnlyFileActions() =>
+        selectedChanges().isNotEmpty &&
+        selectedChanges().every(
+          (item) => item.isActionEnabled && item.isPathValidUtf8,
+        );
+    bool canOpenTerminal() =>
+        onOpenTerminal != null &&
+        selectedChanges().length == 1 &&
+        canUseReadOnlyFileActions();
+    bool canViewFileHistory() =>
+        onViewFileHistory != null &&
+        selectedChanges().length == 1 &&
+        canUseReadOnlyFileActions() &&
+        selectedChanges().single.kind != RepositoryChangeKind.untracked;
+    void invokeFileAction(RepositoryChangeFilesCallback callback) {
+      final result = callback(selectedChanges());
+      if (result is Future<void>) unawaited(result);
+    }
+
+    return [
+      MenuItemButton(onPressed: onTap, child: const Text('在差异视图中选择')),
+      MenuItemButton(
+        onPressed: onRevealInFinder == null || !canUseReadOnlyFileActions()
+            ? null
+            : () {
+                final result = onRevealInFinder!(selectedChanges());
+                if (result is Future<void>) unawaited(result);
+              },
+        child: Text(
+          selectedChanges().every((item) => item.isPathValidUtf8)
+              ? '在 Finder 中显示'
+              : '在 Finder 中显示（待实现）',
+        ),
+      ),
+      MenuItemButton(
+        onPressed: canUseReadOnlyFileActions()
+            ? () {
+                final paths = selectedChanges()
+                    .map((item) => item.path)
+                    .join('\n');
+                unawaited(Clipboard.setData(ClipboardData(text: paths)));
+              }
+            : null,
+        child: Text(
+          selectedChanges().every((item) => item.isPathValidUtf8)
+              ? '复制路径到剪贴板'
+              : '复制路径到剪贴板（待实现）',
+        ),
+      ),
+      MenuItemButton(
+        onPressed: canOpenTerminal()
+            ? () => invokeFileAction(onOpenTerminal!)
+            : null,
+        child: Text(
+          selectedChanges().every((item) => item.isPathValidUtf8)
+              ? '在终端中打开'
+              : '在终端中打开（待实现）',
+        ),
+      ),
+      MenuItemButton(
+        onPressed: onQuickLook != null && canUseReadOnlyFileActions()
+            ? () => invokeFileAction(onQuickLook!)
+            : null,
+        child: Text(
+          selectedChanges().every((item) => item.isPathValidUtf8)
+              ? '快速查看'
+              : '快速查看（待实现）',
+        ),
+      ),
+      const Divider(height: 1),
+      MenuItemButton(
+        onPressed:
+            conflictActionsEnabled &&
+                onExternalDiff != null &&
+                selectedChanges().length == 1 &&
+                selectedChanges().single.isActionEnabled &&
+                selectedChanges().single.isPathValidUtf8 &&
+                selectedChanges().single.canExternalDiff &&
+                selectedChanges().single.kind !=
+                    RepositoryChangeKind.untracked &&
+                selectedChanges().single.kind != RepositoryChangeKind.conflicted
+            ? () => invokeFileAction(onExternalDiff!)
+            : null,
+        child: Text(
+          selectedChanges().length == 1 &&
+                  selectedChanges().single.isPathValidUtf8 &&
+                  selectedChanges().single.canExternalDiff &&
+                  selectedChanges().single.kind !=
+                      RepositoryChangeKind.untracked &&
+                  selectedChanges().single.kind !=
+                      RepositoryChangeKind.conflicted
+              ? '外部差异比对'
+              : '外部差异比对（待实现）',
+        ),
+      ),
+      MenuItemButton(
+        onPressed:
+            ordinaryMutationsEnabled &&
+                onCreatePatch != null &&
+                selectedChanges().isNotEmpty &&
+                selectedChanges().every(
+                  (item) =>
+                      item.isActionEnabled &&
+                      item.isPathValidUtf8 &&
+                      item.kind != RepositoryChangeKind.untracked &&
+                      item.kind != RepositoryChangeKind.conflicted,
+                )
+            ? () => invokeFileAction(onCreatePatch!)
+            : null,
+        child: Text(
+          selectedChanges().any(
+                (item) =>
+                    !item.isPathValidUtf8 ||
+                    item.kind == RepositoryChangeKind.untracked ||
+                    item.kind == RepositoryChangeKind.conflicted,
+              )
+              ? '创建补丁…（待实现）'
+              : '创建补丁…',
+        ),
+      ),
+      MenuItemButton(
+        onPressed: ordinaryMutationsEnabled ? onApplyPatch : null,
+        child: const Text('应用补丁…'),
+      ),
+      const Divider(height: 1),
+      MenuItemButton(
+        onPressed:
+            ordinaryMutationsEnabled &&
+                selectedChanges().any(
+                  (item) => !item.isStaged && item.canToggleStage,
+                )
+            ? () => onSelectedStageToggled(true)
+            : null,
+        child: const Text('添加到索引'),
+      ),
+      MenuItemButton(
+        onPressed:
+            ordinaryMutationsEnabled &&
+                selectedChanges().any(
+                  (item) => item.isStaged && item.canToggleStage,
+                )
+            ? () => onSelectedStageToggled(false)
+            : null,
+        child: const Text('从索引中取消暂存'),
+      ),
+      MenuItemButton(
+        onPressed: canRemove()
+            ? () {
+                final result = onRemove!(selectedChanges());
+                if (result is Future<void>) unawaited(result);
+              }
+            : null,
+        child: Text(hasUnsupportedRemovePath() ? '移除（待实现）' : '移除'),
+      ),
+      MenuItemButton(
+        onPressed: canStopTracking()
+            ? () {
+                final result = onStopTracking!(selectedChanges());
+                if (result is Future<void>) unawaited(result);
+              }
+            : null,
+        child: const Text('停止追踪'),
+      ),
+      MenuItemButton(
+        onPressed: canReset()
+            ? () {
+                final result = onReset!(selectedChanges());
+                if (result is Future<void>) unawaited(result);
+              }
+            : null,
+        child: const Text('重置…'),
+      ),
+      MenuItemButton(
+        onPressed:
+            ordinaryMutationsEnabled &&
+                onIgnore != null &&
+                canUseReadOnlyFileActions() &&
+                selectedChanges().every(
+                  (item) =>
+                      item.kind != RepositoryChangeKind.conflicted &&
+                      !item.path.contains('\n') &&
+                      !item.path.contains('\r'),
+                )
+            ? () => invokeFileAction(onIgnore!)
+            : null,
+        child: Text(
+          selectedChanges().every((item) => item.isPathValidUtf8)
+              ? '忽略…'
+              : '忽略…（待实现）',
+        ),
+      ),
+      const Divider(height: 1),
+      if (change.kind == RepositoryChangeKind.conflicted &&
+          conflictActionsEnabled &&
+          change.isActionEnabled &&
+          onConflictAction != null)
+        SubmenuButton(
+          leadingIcon: const Icon(GitDesktopIcons.merge, size: 18),
+          menuChildren: _conflictMenuChildren(),
+          child: const Text('解决冲突'),
+        ),
+      MenuItemButton(
+        onPressed: canViewFileHistory()
+            ? () => invokeFileAction(onViewFileHistory!)
+            : null,
+        child: Text(
+          selectedChanges().every((item) => item.isPathValidUtf8)
+              ? '查看选中的修改日志…'
+              : '查看选中的修改日志…（待实现）',
+        ),
+      ),
+      MenuItemButton(
+        onPressed: onReview != null && canUseReadOnlyFileActions()
+            ? () => invokeFileAction(onReview!)
+            : null,
+        child: Text(
+          selectedChanges().every((item) => item.isPathValidUtf8)
+              ? '审查选定的项目'
+              : '审查选定的项目（待实现）',
+        ),
+      ),
+    ];
   }
 
   List<Widget> _conflictMenuChildren() {
@@ -6001,6 +6029,14 @@ class _ChangeStatusBadge extends StatelessWidget {
 
 const _diffGutterWidth = 38.0;
 const _diffMaxWidth = 32768.0;
+
+/// 中文：Diff 正文使用的等宽字体。`monospace` 在 macOS 上不是有效字体名，会退回
+/// 比例字体，因此只作为其他平台的后备。
+/// English: Fixed-width fonts for Diff text. `monospace` is not a font name on
+/// macOS and falls back to a proportional font, so it only serves other
+/// platforms.
+const _diffFontFamily = 'Menlo';
+const _diffFontFamilyFallback = ['Consolas', 'monospace'];
 const _hunkButtonPadding = 6.0;
 
 /// 中文：返回区块按钮的可见文字，供显示和宽度测量共用。
@@ -6027,7 +6063,8 @@ class _DiffPreview extends StatefulWidget {
 
 class _DiffPreviewState extends State<_DiffPreview> {
   (
-    DiffViewData,
+    List<DiffLineViewData>,
+    List<RepositoryDiffHunkAction>,
     TextStyle,
     TextStyle,
     TextScaler,
@@ -6039,7 +6076,8 @@ class _DiffPreviewState extends State<_DiffPreview> {
   double _measuredWidth = 0;
 
   /// 中文：按实际字形测量正文及可见按钮；相同补丁和排版复用结果。
-  /// English: Measures shaped text and visible actions once per diff and typography configuration.
+  /// English: Measures shaped text and visible actions once per line list and
+  /// typography configuration.
   double _contentWidth(BuildContext context, TextStyle body, TextStyle button) {
     final diff = widget.diff;
     final scaler = MediaQuery.textScalerOf(context);
@@ -6047,7 +6085,17 @@ class _DiffPreviewState extends State<_DiffPreview> {
     final locale = Localizations.maybeLocaleOf(context);
     final hasActions =
         widget.onHunkAction != null && diff.hunkActions.isNotEmpty;
-    final key = (diff, body, button, scaler, direction, locale, hasActions);
+    // The app layer reuses the line list while the patch is unchanged.
+    final key = (
+      diff.lines,
+      diff.hunkActions,
+      body,
+      button,
+      scaler,
+      direction,
+      locale,
+      hasActions,
+    );
     if (key == _measurementKey) return _measuredWidth;
     final painter = TextPainter(
       textDirection: direction,
@@ -6072,7 +6120,7 @@ class _DiffPreviewState extends State<_DiffPreview> {
                   2 * _hunkButtonPadding,
             )
           : 0.0;
-      for (final line in diff.lines) {
+      for (final line in _widestLineCandidates(diff.lines)) {
         final buttons =
             line.kind == DiffLineKind.hunkHeader && line.hunkIndex != null
             ? actionsWidth
@@ -6088,6 +6136,46 @@ class _DiffPreviewState extends State<_DiffPreview> {
     }
     _measurementKey = key;
     return _measuredWidth = math.min(widest, _diffMaxWidth);
+  }
+
+  /// 中文：返回可能最宽的行。等宽字体下，控制字符相同的 ASCII 行只需测量最长的
+  /// 一行；含其他字符的行和带按钮的区块头仍逐行测量。
+  ///
+  /// English: Returns the lines that can be the widest. With a fixed-width font,
+  /// only the longest of the ASCII lines sharing the same control characters
+  /// needs measuring. Lines with other characters and hunk headers, which carry
+  /// buttons, are all kept.
+  static Iterable<DiffLineViewData> _widestLineCandidates(
+    List<DiffLineViewData> lines,
+  ) {
+    final others = <DiffLineViewData>[];
+    final longest = <(int, int), DiffLineViewData>{};
+    for (final line in lines) {
+      var tabs = 0;
+      var returns = 0;
+      var isPlain = line.kind != DiffLineKind.hunkHeader;
+      final text = line.text;
+      for (var index = 0; isPlain && index < text.length; index++) {
+        final unit = text.codeUnitAt(index);
+        if (unit == 0x09) {
+          tabs++;
+        } else if (unit == 0x0D) {
+          returns++;
+        } else if (unit < 0x20 || unit > 0x7E) {
+          isPlain = false;
+        }
+      }
+      if (!isPlain) {
+        others.add(line);
+        continue;
+      }
+      final key = (tabs, returns);
+      final current = longest[key];
+      if (current == null || text.length > current.text.length) {
+        longest[key] = line;
+      }
+    }
+    return longest.values.followedBy(others);
   }
 
   /// 中文：在当前窗格焦点主题下显示文件差异。
@@ -6125,7 +6213,8 @@ class _DiffPreviewState extends State<_DiffPreview> {
     ).style.merge(Theme.of(context).textTheme.labelSmall);
     final bold = MediaQuery.boldTextOf(context);
     final bodyStyle = labelStyle.copyWith(
-      fontFamily: 'monospace',
+      fontFamily: _diffFontFamily,
+      fontFamilyFallback: _diffFontFamilyFallback,
       fontSize: 12,
       height: 18 / 12,
       fontWeight: bold ? FontWeight.bold : FontWeight.w400,

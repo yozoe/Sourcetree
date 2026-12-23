@@ -886,9 +886,7 @@ DiffViewData _mapDiff(RepositorySessionState state) {
       notice: state.message ?? '此文件没有可显示的文本差异。',
     );
   }
-  final binary =
-      diff.text.contains('Binary files ') ||
-      diff.text.contains('GIT binary patch');
+  final (:isBinary, :lines) = _diffContent(diff);
   final supportsHunkActions =
       state.phase == RepositorySessionPhase.ready &&
       !state.isWorkingTreeBusy &&
@@ -898,7 +896,7 @@ DiffViewData _mapDiff(RepositorySessionState state) {
       !state.isStashRunning &&
       _runningOperation(state.operations) == null &&
       state.operationState == GitRepositoryOperationState.none &&
-      !binary &&
+      !isBinary &&
       !diff.isTruncated &&
       !diff.changesFileMode &&
       selected.kind == RepositoryChangeKind.modified &&
@@ -906,7 +904,7 @@ DiffViewData _mapDiff(RepositorySessionState state) {
   return DiffViewData(
     path: selected.entry.path.display,
     previousPath: selected.entry.originalPath?.display,
-    isBinary: binary,
+    isBinary: isBinary,
     isTooLarge: diff.isTruncated,
     hunkActions: !supportsHunkActions
         ? const []
@@ -917,7 +915,7 @@ DiffViewData _mapDiff(RepositorySessionState state) {
             RepositoryDiffHunkAction.discard,
           ],
     notice: diff.isTruncated ? 'Diff 超过安全显示上限，内容已截断。' : null,
-    lines: binary ? const [] : _diffLines(diff.text),
+    lines: lines,
   );
 }
 
@@ -942,9 +940,7 @@ DiffViewData _mapCommitDiff(RepositorySessionState state) {
       notice: state.message ?? '此文件没有可显示的文本差异。',
     );
   }
-  final binary =
-      diff.text.contains('Binary files ') ||
-      diff.text.contains('GIT binary patch');
+  final (:isBinary, :lines) = _diffContent(diff);
   final supportsCommittedHunkRevert =
       state.phase == RepositorySessionPhase.ready &&
       !state.isWorkingTreeBusy &&
@@ -955,7 +951,7 @@ DiffViewData _mapCommitDiff(RepositorySessionState state) {
       _runningOperation(state.operations) == null &&
       state.operationState == GitRepositoryOperationState.none &&
       !state.selectedRefId.startsWith('refs/stash/') &&
-      !binary &&
+      !isBinary &&
       !diff.isTruncated &&
       !diff.changesFileMode &&
       switch (selected.file.kind) {
@@ -967,13 +963,35 @@ DiffViewData _mapCommitDiff(RepositorySessionState state) {
   return DiffViewData(
     path: selected.file.path.display,
     previousPath: selected.file.previousPath?.display,
-    isBinary: binary,
+    isBinary: isBinary,
     isTooLarge: diff.isTruncated,
     hunkActions: supportsCommittedHunkRevert
         ? const [RepositoryDiffHunkAction.revertCommitted]
         : const [],
     notice: diff.isTruncated ? 'Diff 超过安全显示上限，内容已截断。' : null,
-    lines: binary ? const [] : _diffLines(diff.text),
+    lines: lines,
+  );
+}
+
+typedef _DiffContent = ({bool isBinary, List<DiffLineViewData> lines});
+
+final _diffContentCache = Expando<_DiffContent>();
+
+/// 中文：返回 Diff 的可显示内容。Diff 不可变，因此每个对象只解析一次；会话每次更新
+/// 都复用同一行列表，界面也据此复用行宽测量结果。
+///
+/// English: Returns a diff's displayable content. Diffs are immutable, so each
+/// object is parsed once. Session updates reuse the same line list, which also
+/// lets the view reuse its width measurement.
+_DiffContent _diffContent(GitUnifiedDiff diff) {
+  final cached = _diffContentCache[diff];
+  if (cached != null) return cached;
+  final isBinary =
+      diff.text.contains('Binary files ') ||
+      diff.text.contains('GIT binary patch');
+  return _diffContentCache[diff] = (
+    isBinary: isBinary,
+    lines: isBinary ? const [] : List.unmodifiable(_diffLines(diff.text)),
   );
 }
 

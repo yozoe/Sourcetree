@@ -2205,4 +2205,200 @@ void main() {
     expect(find.text('已停止追踪（待提交）'), findsNothing);
     expect(find.text('local.json'), findsNWidgets(2));
   });
+
+  group('large working trees', () {
+    Finder tiles() => find.byWidgetPredicate((widget) {
+      final key = widget.key;
+      return key is ValueKey<String> && key.value.startsWith('change-tile-');
+    });
+    Finder tile(int index) =>
+        find.byKey(ValueKey('change-tile-unstaged-file$index.txt'));
+
+    Future<void> pumpFiles(
+      WidgetTester tester,
+      RepositoryOverviewCallbacks callbacks,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 1200));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: RepositoryOverview(
+            data: RepositoryOverviewViewData.ready(
+              RepositoryViewData(
+                name: 'playground',
+                path: '/tmp/playground',
+                currentBranch: 'main',
+                isWorkingTreeClean: false,
+                refs: const [
+                  RepositoryRefViewData(
+                    id: 'workspace',
+                    label: '文件状态',
+                    kind: RepositoryRefKind.workspace,
+                    isSelected: true,
+                  ),
+                ],
+                changes: [
+                  for (var index = 0; index < 3000; index++)
+                    RepositoryChangeViewData(
+                      path: 'file$index.txt',
+                      kind: RepositoryChangeKind.modified,
+                    ),
+                ],
+              ),
+            ),
+            callbacks: callbacks,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> secondaryTap(WidgetTester tester, Finder finder) async {
+      await tester.tap(
+        finder,
+        buttons: kSecondaryMouseButton,
+        kind: PointerDeviceKind.mouse,
+      );
+      await tester.pumpAndSettle();
+    }
+
+    testWidgets('build only visible rows and reach the last one', (
+      tester,
+    ) async {
+      final selected = <String?>[];
+      await pumpFiles(
+        tester,
+        RepositoryOverviewCallbacks(
+          onChangeSelected: (change) => selected.add(change?.path),
+        ),
+      );
+      expect(tile(0), findsOneWidget);
+      expect(tiles().evaluate().length, lessThan(80));
+
+      final scrollable = tester.state<ScrollableState>(
+        find.ancestor(of: tile(0), matching: find.byType(Scrollable)).first,
+      );
+      scrollable.position.jumpTo(scrollable.position.maxScrollExtent);
+      await tester.pumpAndSettle();
+      expect(tile(0), findsNothing);
+      expect(tiles().evaluate().length, lessThan(80));
+      await tester.tap(tile(2999));
+      expect(selected, ['file2999.txt']);
+    });
+
+    testWidgets('context menu acts on the whole current selection', (
+      tester,
+    ) async {
+      var reviewed = <String>[];
+      await pumpFiles(
+        tester,
+        RepositoryOverviewCallbacks(
+          onChangeSelected: (_) {},
+          onChangeReview: (changes) =>
+              reviewed = [for (final change in changes) change.path],
+        ),
+      );
+      expect(find.text('审查选定的项目', skipOffstage: false), findsNothing);
+
+      await tester.tap(tile(1));
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.tap(tile(3));
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pumpAndSettle();
+      await secondaryTap(tester, tile(3));
+      await tester.tap(find.text('审查选定的项目'));
+      await tester.pumpAndSettle();
+      expect(reviewed, ['file1.txt', 'file3.txt']);
+
+      // Right-clicking outside the selection selects that row first.
+      await secondaryTap(tester, tile(5));
+      await tester.tap(find.text('审查选定的项目'));
+      await tester.pumpAndSettle();
+      expect(reviewed, ['file5.txt']);
+    });
+
+    testWidgets('context menu works from the keyboard', (tester) async {
+      final selected = <String?>[];
+      await pumpFiles(
+        tester,
+        RepositoryOverviewCallbacks(
+          onChangeSelected: (change) => selected.add(change?.path),
+        ),
+      );
+      final row = find.descendant(
+        of: tile(2),
+        matching: find.text('file2.txt'),
+      );
+      Focus.of(tester.element(row)).requestFocus();
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.f10);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pumpAndSettle();
+      expect(find.text('在差异视图中选择'), findsOneWidget);
+      selected.clear();
+
+      await tester.tap(find.text('在差异视图中选择'));
+      await tester.pumpAndSettle();
+      expect(selected, ['file2.txt']);
+      expect(find.text('在差异视图中选择'), findsNothing);
+    });
+  });
+
+  for (final (name, widest) in [
+    ('ASCII', '+${'a' * 200}'),
+    ('CJK', '+${'宽' * 200}'),
+    ('tabs', '+${'\t' * 100}${'a' * 100}'),
+    ('emoji', '+${'😀' * 120}'),
+  ]) {
+    testWidgets('diff scroll range fits its widest line: $name', (
+      tester,
+    ) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      const change = RepositoryChangeViewData(
+        path: 'a.txt',
+        kind: RepositoryChangeKind.modified,
+        isSelected: true,
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: RepositoryOverview(
+            data: RepositoryOverviewViewData.ready(
+              RepositoryViewData(
+                name: 'playground',
+                path: '/tmp/playground',
+                currentBranch: 'main',
+                isWorkingTreeClean: false,
+                changes: const [change],
+                selectedChange: change,
+                diff: DiffViewData(
+                  path: 'a.txt',
+                  lines: [
+                    for (final text in [
+                      '+${'b' * 60}',
+                      '+\t${'b' * 50}',
+                      '+${'短' * 10}',
+                      widest,
+                      '+short',
+                    ])
+                      DiffLineViewData(kind: DiffLineKind.addition, text: text),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find.descendant(of: find.text(widest), matching: find.byType(RichText)),
+      );
+      final needed = paragraph.getMaxIntrinsicWidth(double.infinity);
+      expect(needed, greaterThan(1200));
+      expect(paragraph.size.width, greaterThanOrEqualTo(needed));
+      expect(paragraph.size.width, lessThan(needed + 2));
+    });
+  }
 }

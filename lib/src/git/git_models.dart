@@ -823,7 +823,7 @@ final class GitUnifiedDiff {
   /// link, which Git prints as a deletion patch followed by a creation patch.
   /// A lone new/deleted-file mode header is excluded because it is part of that
   /// patch's semantics.
-  bool get changesFileMode =>
+  late final bool changesFileMode =
       text.startsWith('old mode ') ||
       text.startsWith('new mode ') ||
       text.contains('\nold mode ') ||

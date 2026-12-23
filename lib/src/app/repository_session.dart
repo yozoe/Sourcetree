@@ -3877,18 +3877,18 @@ final class RepositorySessionController
       return;
     }
 
-    final entries = <GitStatusEntry>[];
-    for (final change in changes) {
-      if (!change.canToggleStage || change.isStaged == stage) continue;
-      for (final entry in status.entries) {
-        if (entry.path.display == change.path &&
-            !entry.isConflicted &&
-            entry.path.isValidUtf8) {
-          entries.add(entry);
-          break;
-        }
+    // Index once: decoding every path again for each change is quadratic.
+    final entriesByPath = <String, GitStatusEntry>{};
+    for (final entry in status.entries) {
+      if (!entry.isConflicted && entry.path.isValidUtf8) {
+        entriesByPath.putIfAbsent(entry.path.display, () => entry);
       }
     }
+    final entries = [
+      for (final change in changes)
+        if (change.canToggleStage && change.isStaged != stage)
+          ?entriesByPath[change.path],
+    ];
     if (entries.isEmpty) return;
 
     final repositoryGeneration = _repositoryGeneration;

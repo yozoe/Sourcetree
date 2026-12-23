@@ -4897,6 +4897,32 @@ while true; do sleep 1; done
     },
   );
 
+  test('session updates reuse the parsed diff until it is reloaded', () async {
+    final repository = await GitTestRepository.create();
+    addTearDown(repository.dispose);
+    await repository.writeFile('README.md', 'one\n');
+    await repository.commit('Base');
+    await repository.writeFile('README.md', 'two\n');
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    final controller = container.read(repositorySessionProvider.notifier);
+    await controller.openRepository(repository.workingDirectory.path);
+    RepositoryViewData view() => mapRepositoryOverview(
+      container.read(repositorySessionProvider),
+    ).repository!;
+    await controller.selectChange(view().changes.single);
+    final lines = view().diff.lines;
+    expect(lines.map((line) => line.kind), contains(DiffLineKind.hunkHeader));
+    expect(lines.singleWhere((line) => line.text == '+two').newLineNumber, 1);
+
+    controller.setSearchQuery('x');
+    expect(view().diff.lines, same(lines));
+
+    await repository.writeFile('README.md', 'three\n');
+    await controller.selectChange(view().changes.single);
+    expect(view().diff.lines.map((line) => line.text), contains('+three'));
+  });
+
   test('hunk actions refuse a file that changed since it was read', () async {
     final repository = await GitTestRepository.create();
     addTearDown(repository.dispose);

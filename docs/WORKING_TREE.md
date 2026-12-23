@@ -28,6 +28,8 @@ git --no-optional-locks -c color.status=false status --porcelain=v2 -z --branch 
 每个条目解析成暂存区（index）和工作区（work tree）两侧的状态，界面据此分成“已暂存”和“未暂存”两个列表；
 同一文件两侧都有改动时会同时出现在两个列表里。重命名、复制、未合并（冲突）条目单独识别。
 
+文件列表只构建可见行，右键菜单在打开时才构建，所选文件的结果在选择或列表变化前会缓存，文件很多时仍能立即响应。
+
 ## 2. 读取 Diff
 
 已跟踪文件：
@@ -43,6 +45,8 @@ git --no-optional-locks --literal-pathspecs diff --no-color --no-ext-diff --no-t
 - `--no-ext-diff`、`--no-textconv` 和固定前缀保证输出是 `git apply` 能直接使用的标准补丁，
   不受用户的外部 Diff 工具和 `diff.noprefix` 配置影响。
 - 上下文默认 3 行；输出上限默认 4 MB，超出时标记为已截断，界面提示文件过大，并禁用区块操作。
+- 每份 Diff 只解析一次，会话更新时复用同一行列表和行宽测量结果；测宽时，控制字符相同的 ASCII 行只测最长的一行，
+  这依赖正文使用等宽字体。
 - Diff 保留原始字节（`GitUnifiedDiff.bytes`），区块操作直接使用这些字节，不经过文本重新编码。
 - 每次读取有自己的代际和取消令牌，快速切换文件时旧的读取会被丢弃或终止
   （见 [REPOSITORY_SESSION.md](REPOSITORY_SESSION.md)）。
@@ -120,4 +124,4 @@ git --no-optional-locks --literal-pathspecs diff --no-color --no-ext-diff --no-t
 
 - 状态解析：`test/git/git_status_parser_test.dart`，覆盖特殊文件名、重命名、未合并条目。
 - 首个、中间和最后区块的暂存/丢弃、重复内容定位、上下文过期被拒绝、模式和类型变化被拒绝、提交范围：`test/git/git_repository_writer_test.dart` 等真实仓库测试。
-- 文件列表、多选、拖动和 Diff 视图：`test/presentation/repository_overview_uncommitted_test.dart`、`test/widget_test.dart`。
+- 大量文件时的按需构建和右键菜单、Diff 横向滚动范围，以及文件列表、多选、拖动和 Diff 视图：`test/presentation/repository_overview_uncommitted_test.dart`、`test/widget_test.dart`。
